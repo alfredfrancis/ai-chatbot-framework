@@ -12,24 +12,36 @@ The first account to sign up is yours. Then close sign-ups: --set env.ACF_ALLOW_
 
 Check it:
   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
-  kubectl -n {{ .Release.Namespace }} logs job/{{ include "acf.fullname" . }}-migrate     # the last migration
+  kubectl -n {{ .Release.Namespace }} logs job/{{ include "acf.suffixedName" (dict "root" . "suffix" "migrate") }}     # the last migration
   kubectl -n {{ .Release.Namespace }} get pods -l acf.sandbox=1                     # one per active user
 
 Sandbox pods run the image {{ include "acf.sandboxImage" . }}
 {{- if .Values.sandbox.runtimeClass }} with the RuntimeClass {{ .Values.sandbox.runtimeClass }}{{ end }}, as
 non-root users, limited by Pod Security `restricted`, the admission policies acf-sandbox-pods-{{ .Release.Namespace }}
 and acf-sandbox-access-{{ .Release.Namespace }}, and NetworkPolicies that let them reach only DNS and public addresses.
-{{- if not .Values.guardrails.requireRestrictedNamespace }}
 
-guardrails.requireRestrictedNamespace is off: make sure Pod Security `restricted` applies to {{ .Release.Namespace }}.
+Pod Security `restricted` must apply to {{ .Release.Namespace }}. Check it with
+  kubectl get namespace {{ .Release.Namespace }} --show-labels   # pod-security.kubernetes.io/enforce=restricted
+{{- if .Values.guardrails.requireRestrictedNamespace }}
+The chart checks those labels only where it can read the namespace: not with `helm template`, `--dry-run`
+(without `=server`), Argo CD or `--create-namespace`.
+{{- else }}
+guardrails.requireRestrictedNamespace is off, so the chart doesn't check those labels.
 {{- end }}
+The admission policies hold sandbox pods to their limits either way.
+
+One release per namespace: the guardrails' Role and NetworkPolicies have fixed names.
 
 Not covered by the chart:
   - Process limits: Kubernetes has no per-pod pid limit. Set the kubelet's podPidsLimit on the nodes.
   - Backups: back up PostgreSQL and the data volume {{ include "acf.dataClaim" . }}.
 {{- if include "acf.secretData" . | fromYaml }}
-  - The Secret {{ include "acf.fullname" . }} is a Helm hook: `helm uninstall` leaves it, with secretKey.
+  - Never change secretKey: stored secrets would become unreadable. The Secret {{ include "acf.fullname" . }}
+    is replaced before the migrate Job runs, so a failed upgrade leaves its values in place until
+    `helm rollback`. It is a Helm hook: `helm uninstall` leaves it, with secretKey.
 {{- end }}
 {{- if .Values.persistence.keep }}
   - `helm uninstall` leaves the data claim {{ include "acf.dataClaim" . }} (persistence.keep).
 {{- end }}
+  - `helm uninstall` deletes the sandbox pods first, then leaves their NetworkPolicies. Delete them with
+    kubectl -n {{ .Release.Namespace }} delete networkpolicy acf-sandbox-ingress acf-sandbox-egress

@@ -1,6 +1,7 @@
 """The Helm chart deploy/helm/acf, rendered with `helm template`: what every install gets whatever its values.
 Skipped without helm. The chart installed on a cluster: deploy/helm/acf/ci/smoke.py."""
 
+import hashlib
 import shutil
 import string
 import subprocess
@@ -30,8 +31,10 @@ PROD = CHART / "ci" / "prod-values.yaml"
 SECRET_VARS = {"ACF_SECRET_KEY", "ACF_LLM_API_KEY", "ACF_DB_URL", "ACF_REDIS_URL", "ACF_ADMIN_PASSWORD"}
 
 
-def render(values: dict[str, object] | None = None, files: tuple[Path, ...] = ()) -> subprocess.CompletedProcess:
-    args = ["helm", "template", "acf", str(CHART), "--namespace", NAMESPACE]
+def render(
+    values: dict[str, object] | None = None, files: tuple[Path, ...] = (), release: str = "acf"
+) -> subprocess.CompletedProcess:
+    args = ["helm", "template", release, str(CHART), "--namespace", NAMESPACE]
     for f in files:
         args += ["-f", str(f)]
     for k, v in (values or {}).items():
@@ -40,8 +43,8 @@ def render(values: dict[str, object] | None = None, files: tuple[Path, ...] = ()
     return subprocess.run(args, capture_output=True, text=True, timeout=60)
 
 
-def docs(values: dict[str, object] | None = None, files: tuple[Path, ...] = ()) -> list[dict]:
-    res = render(values, files)
+def docs(values: dict[str, object] | None = None, files: tuple[Path, ...] = (), release: str = "acf") -> list[dict]:
+    res = render(values, files, release)
     assert res.returncode == 0, res.stderr
     return [d for d in yaml.safe_load_all(res.stdout) if d]
 
@@ -55,6 +58,18 @@ def refused(values: dict[str, object], files: tuple[Path, ...] = ()) -> str:
 def one(rendered: list[dict], kind: str, name: str | None = None) -> dict:
     [doc] = [d for d in rendered if d["kind"] == kind and (name is None or d["metadata"]["name"] == name)]
     return doc
+
+
+def hook(rendered: list[dict], event: str) -> list[dict]:
+    """The objects Helm makes on a hook event (pre-install, pre-delete, ...)."""
+    return [d for d in rendered if event in d["metadata"].get("annotations", {}).get("helm.sh/hook", "").split(",")]
+
+
+def values_file(tmp_path: Path, values: dict) -> Path:
+    """Values that `--set` can't carry, such as keys with a newline."""
+    path = tmp_path / "values.yaml"
+    path.write_text(yaml.safe_dump(values))
+    return path
 
 
 def pod_specs(rendered: list[dict]) -> dict[str, dict]:
@@ -104,15 +119,16 @@ def test_pods_get_secrets_only_as_secret_references(values, files):
 
 def test_inline_secrets_go_into_a_hook_secret_made_before_the_migrate_job():
     rendered = docs({**INLINE, "redis.url": REDIS_URL})
-    secret, job = one(rendered, "Secret"), one(rendered, "Job")
+    secret, job = one(rendered, "Secret"), one(rendered, "Job", "acf-migrate")
     assert secret["stringData"] == {
         "ACF_SECRET_KEY": SECRET_KEY,
         "ACF_LLM_API_KEY": LLM_KEY,
         "ACF_DB_URL": DB_URL,
         "ACF_REDIS_URL": REDIS_URL,
     }
-    for doc in (secret, job):
-        assert doc["metadata"]["annotations"]["helm.sh/hook"] == "pre-install,pre-upgrade"
+    # A rollback re-applies its revision's Secret: a failed upgrade has already replaced it.
+    assert secret["metadata"]["annotations"]["helm.sh/hook"] == "pre-install,pre-upgrade,pre-rollback"
+    assert job["metadata"]["annotations"]["helm.sh/hook"] == "pre-install,pre-upgrade"
     weight = lambda d: int(d["metadata"]["annotations"]["helm.sh/hook-weight"])  # noqa: E731
     assert weight(secret) < weight(job)
     refs = {
@@ -135,7 +151,7 @@ def test_with_secrets_managed_elsewhere_the_chart_makes_none():
 
 
 def test_the_migrate_job_runs_before_installs_and_upgrades_with_the_apps_key():
-    job = one(docs(INLINE), "Job")
+    job = one(docs(INLINE), "Job", "acf-migrate")
     assert job["metadata"]["annotations"]["helm.sh/hook"] == "pre-install,pre-upgrade"
     spec = job["spec"]["template"]["spec"]
     assert spec["containers"][0]["command"] == ["acf-migrate"]
@@ -171,6 +187,20 @@ def test_the_grace_period_covers_the_prestop_sleep_and_the_shutdown_grace(pre_st
     assert spec["terminationGracePeriodSeconds"] == pre_stop + grace + margin
 
 
+def test_the_default_grace_period_covers_the_apps_slowest_shutdown():
+    """After the preStop sleep comes SIGTERM: running agents get ACF_SHUTDOWN_GRACE, stopped ones up to
+    STOPPED_RUNS_TIMEOUT more, then the bus closes and telemetry flushes (up to TELEMETRY_TIMEOUT)."""
+    from acf import main
+    from acf.agent import loop
+
+    spec = one(docs(INLINE), "Deployment")["spec"]["template"]["spec"]
+    pre_stop = int(spec["containers"][0]["lifecycle"]["preStop"]["exec"]["command"][1])
+    grace = float(env(spec)["ACF_SHUTDOWN_GRACE"]["value"])
+    closing_the_bus = 5
+    slowest = pre_stop + grace + loop.STOPPED_RUNS_TIMEOUT + closing_the_bus + main.TELEMETRY_TIMEOUT
+    assert spec["terminationGracePeriodSeconds"] >= slowest
+
+
 def test_probes_and_the_service():
     rendered = docs(INLINE)
     container = one(rendered, "Deployment")["spec"]["template"]["spec"]["containers"][0]
@@ -200,12 +230,129 @@ def test_more_than_one_replica_needs_redis(values):
         ({"existingSecret": "acf-secrets"}, "leave secretKey and llm.apiKey empty"),
         ({"env.ACF_SANDBOX": "local"}, "the chart sets ACF_SANDBOX itself"),
         ({"env.ACF_DB_URL": DB_URL}, "the chart sets ACF_DB_URL itself"),
-        ({"otel.ACF_X": "1"}, "doesn't start with OTEL_"),
+        ({"otel.ACF_X": "1"}, "must start with OTEL_"),
         ({"sandbox.image": 'x" || true || "'}, "sandbox.image must be an image reference"),
+        ({"fullnameOverride": 'acf" || true || "'}, "fullnameOverride"),
+        ({"fullnameOverride": "Acf"}, "fullnameOverride"),
+        ({"persistence.existingClaim": 'acf-data" || true || "'}, "persistence.existingClaim"),
+        ({"persistence.existingClaim": "-data"}, "persistence.existingClaim"),
     ],
 )
 def test_values_that_dont_work_are_refused(values, message):
     assert message in refused({**INLINE, **values})
+
+
+def test_names_pasted_into_the_admission_policy_are_names():
+    rendered = docs({**INLINE, "fullnameOverride": "chat", "persistence.existingClaim": "nfs.acf-data"})
+    policy = one(rendered, "ValidatingAdmissionPolicy", f"acf-sandbox-pods-{NAMESPACE}")
+    assert policy["spec"]["matchConditions"][0]["expression"].endswith(f':{NAMESPACE}:chat"')
+    assert {"name": "claim", "expression": '"nfs.acf-data"'} in policy["spec"]["variables"]
+
+
+# A name that renders as two more env entries, the first one setting ACF_SANDBOX.
+INJECTED = "X\n            - name: ACF_SANDBOX\n              value: local\n            - name: Y"
+
+
+@pytest.mark.parametrize(
+    "values,message",
+    [
+        ({"otel": {f"OTEL_{INJECTED}": "1"}}, "otel: "),
+        ({"env": {f"ACF_{INJECTED}": "1"}}, "env: "),
+        ({"env": {"ACF X": "1"}}, "env: "),
+        ({"extraEnv": [{"name": "ACF_SANDBOX", "value": "local"}]}, "the chart sets ACF_SANDBOX itself"),
+        (
+            {"extraEnv": [{"name": "ACF_DB_URL", "valueFrom": {"secretKeyRef": {"name": "db", "key": "url"}}}]},
+            "the chart sets ACF_DB_URL itself",
+        ),
+        ({"extraEnv": [{"name": "ACF_ADMIN_PASSWORD", "value": "hunter22"}]}, "ACF_ADMIN_PASSWORD is a secret"),
+        ({"env": {"ACF_ADMIN_PASSWORD": "hunter22"}}, "ACF_ADMIN_PASSWORD is a secret"),
+    ],
+    ids=[
+        "otel-newline",
+        "env-newline",
+        "env-space",
+        "extra-managed",
+        "extra-managed-ref",
+        "extra-plain-secret",
+        "env-secret",
+    ],
+)
+def test_env_names_cant_inject_or_override_settings(tmp_path, values, message):
+    err = refused(INLINE, (values_file(tmp_path, values),))
+    assert message in err, err
+
+
+def test_env_otel_and_extra_env_reach_the_app_by_name(tmp_path):
+    values = {
+        "env": {"ACF_ALLOW_SIGNUP": "false", "_ACF_x1": "x y"},
+        "otel": {"OTEL_SERVICE_NAME": "acf"},
+        "extraEnv": [{"name": "ACF_ADMIN_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "admin", "key": "pw"}}}],
+    }
+    app = env(one(docs(INLINE, (values_file(tmp_path, values),)), "Deployment")["spec"]["template"]["spec"])
+    assert app["ACF_ALLOW_SIGNUP"]["value"] == "false" and app["_ACF_x1"]["value"] == "x y"
+    assert app["OTEL_SERVICE_NAME"]["value"] == "acf"
+    assert app["ACF_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"] == {"name": "admin", "key": "pw"}
+    assert app["ACF_SANDBOX"]["value"] == "kubernetes"
+
+
+def checksum(rendered: list[dict]) -> str:
+    return one(rendered, "Deployment")["spec"]["template"]["metadata"]["annotations"]["checksum/secret"]
+
+
+@pytest.mark.parametrize("url", [{"database.url": DB_URL}, {"redis.url": REDIS_URL}], ids=["database", "redis"])
+def test_the_restart_checksum_doesnt_reveal_secrets(url):
+    """Anyone who can read pods sees the annotation. A plain hash of a Secret holding only a database URL, all of
+    it predictable but the password, would let them guess that password offline: the hashed values always
+    include secretKey, so a Secret managed elsewhere (existingSecret) comes with URLs managed elsewhere too."""
+    managed = {"existingSecret": "acf-secrets", "secretKey": "", "llm.apiKey": "", "database.url": ""}
+    database = {"database.existingSecret.name": "acf-db"}
+    assert "give the database and Redis URLs as Secrets too" in refused({**INLINE, **managed, **database, **url})
+    rendered = docs({**INLINE, "redis.url": REDIS_URL})
+    data = one(rendered, "Secret")["stringData"]
+    text = "".join(f'\n{k}: "{data[k]}"' for k in ("ACF_LLM_API_KEY", "ACF_DB_URL", "ACF_REDIS_URL"))
+    for predictable in (text, text.lstrip("\n"), f'\nACF_DB_URL: "{DB_URL}"'):
+        assert checksum(rendered) != hashlib.sha256(predictable.encode()).hexdigest()
+    assert checksum(rendered) != checksum(docs({**INLINE, "redis.url": REDIS_URL, "secretKey": SECRET_KEY + "x"}))
+
+
+def test_a_new_secret_value_restarts_the_pods():
+    assert checksum(docs(INLINE)) == checksum(docs(INLINE))
+    assert checksum(docs(INLINE)) != checksum(docs({**INLINE, "database.url": DB_URL + "?sslmode=require"}))
+    assert checksum(docs(INLINE)) != checksum(docs({**INLINE, "llm.apiKey": LLM_KEY + "2"}))
+
+
+def test_uninstall_deletes_the_sandbox_pods_before_their_guardrails():
+    """Sandbox pods are the app's, not the release's: a pre-delete hook deletes them while the ServiceAccount's
+    RBAC and admission policies still exist (Helm deletes release objects after pre-delete hooks)."""
+    rendered = docs(INLINE)
+    [job] = hook(rendered, "pre-delete")
+    assert job["kind"] == "Job"
+    spec = job["spec"]["template"]["spec"]
+    app = one(rendered, "Deployment")["spec"]["template"]["spec"]
+    assert spec["serviceAccountName"] == app["serviceAccountName"]
+    assert spec.get("automountServiceAccountToken", True) is True
+    [container] = spec["containers"]
+    assert container["image"] == app["containers"][0]["image"]
+    command = container["command"]
+    assert command[:3] == ["kubectl", "delete", "pod"]
+    assert {"--selector=acf.sandbox=1", f"--namespace={NAMESPACE}", "--wait", "--ignore-not-found"} <= set(command)
+    assert job["spec"]["activeDeadlineSeconds"] <= 300 and spec["restartPolicy"] == "Never"
+    # Should the hook fail, the pods are left, and so are their NetworkPolicies.
+    policies = [d for d in rendered if d["kind"] == "NetworkPolicy"]
+    assert policies and all(p["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep" for p in policies)
+
+
+def test_long_release_names_make_valid_names():
+    release = "a-release-name-of-fifty-three-characters-0123456789ab"
+    assert len(release) == 53  # Helm's limit
+    rendered = docs(INLINE, release=release)
+    names = [d["metadata"]["name"] for d in rendered]
+    assert [n for n in names if len(n) > 63 or n.endswith("-")] == []
+    jobs = [d["metadata"]["name"] for d in rendered if d["kind"] == "Job"]
+    assert len(set(jobs)) == len(jobs) == 2
+    claim = one(rendered, "PersistentVolumeClaim")["metadata"]["name"]
+    volumes = one(rendered, "Deployment")["spec"]["template"]["spec"]["volumes"]
+    assert volumes[0]["persistentVolumeClaim"] == {"claimName": claim}
 
 
 def test_otel_settings_reach_the_app():

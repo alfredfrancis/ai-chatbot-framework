@@ -3,12 +3,15 @@
 # not other pods or Services, not the nodes or the API server, not private, shared, loopback, link-local
 # (cloud metadata at 169.254.169.254), multicast or reserved ranges. The same list as sandbox-firewall.sh.
 # No IPv6 is allowed at all. The cluster's network plugin must enforce NetworkPolicy (most do; k3s does
-# with its embedded kube-router).
+# with its embedded kube-router). Helm keeps them on `helm uninstall` (resource-policy), so a sandbox pod that
+# outlives the release is still cut off; delete them once no pod has the label acf.sandbox=1.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: acf-sandbox-ingress
   namespace: ${NAMESPACE}
+  annotations:
+    helm.sh/resource-policy: keep
 spec:
   podSelector:
     matchLabels:
@@ -20,6 +23,8 @@ kind: NetworkPolicy
 metadata:
   name: acf-sandbox-egress
   namespace: ${NAMESPACE}
+  annotations:
+    helm.sh/resource-policy: keep
 spec:
   podSelector:
     matchLabels:

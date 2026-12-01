@@ -5,7 +5,7 @@ run with ACF_MIGRATE_ON_START=false). The last run's Job stays for its logs unti
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "acf.fullname" . }}-migrate
+  name: {{ include "acf.suffixedName" (dict "root" . "suffix" "migrate") }}
   labels:
     {{- include "acf.labels" . | nindent 4 }}
     app.kubernetes.io/component: migrate

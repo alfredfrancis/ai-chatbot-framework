@@ -57,7 +57,7 @@ the bus is in memory (`LocalBus`), which is right for exactly one process.
 | Scheduled tasks | Every process runs the scheduler. A due task is claimed with a compare-and-set update of `next_run_at`, so exactly one process starts it; a `task:<id>` lock stops "Run now" from overlapping it. |
 | Locks | `review:<user>` (one background review per user), `sandbox:<user>` (one process creates or restarts a user's container at a time), and the background-command registry (the per-chat limit, and which jobs are still alive when the history is repaired). |
 | Failure | Leases, locks and jobs expire `ACF_BUS_TTL` seconds after their process stops refreshing them. A process that dies frees its chats on its own: followers get a `done` with an error, and the next message runs elsewhere with the lost tool calls and jobs closed off in the history. A process cut off from Redis long enough to lose a lease stops that run rather than run the chat twice. Back in touch, its heartbeat takes back what expired if no one else has. Each lock it takes stores a value of its own, so a take-back of an earlier one never matches it; a lease stores its run's id, and a take-back that finds that id in place finds the run's own new claim. |
-| Scaling in | On shutdown a process stops taking work, lets its running agents finish for up to `ACF_SHUTDOWN_GRACE` seconds (clients reconnect to another process and keep following), then stops what is left and releases everything it holds. uvicorn closes the listening socket when SIGTERM arrives, before the lifespan shutdown runs, so the orchestrator takes the process out of rotation, not a readiness answer: Caddy (compose) looks the processes up every 5 s and retries a refused request on another; on Kubernetes a `preStop` sleep of a few seconds removes the pod from the endpoints before SIGTERM, with `terminationGracePeriodSeconds` above that sleep plus `ACF_SHUTDOWN_GRACE` (the Helm chart sets both). |
+| Scaling in | On shutdown a process stops taking work, lets its running agents finish for up to `ACF_SHUTDOWN_GRACE` seconds (clients reconnect to another process and keep following), then stops what is left and releases everything it holds. uvicorn closes the listening socket when SIGTERM arrives, before the lifespan shutdown runs, so the orchestrator takes the process out of rotation, not a readiness answer: Caddy (compose) looks the processes up every 5 s and retries a refused request on another; on Kubernetes a `preStop` sleep of a few seconds removes the pod from the endpoints before SIGTERM, with `terminationGracePeriodSeconds` above that sleep plus `ACF_SHUTDOWN_GRACE` plus 20 s for stopping what is left, closing the bus and flushing telemetry (the Helm chart sets both). |
 | Health | `/api/health` only says the process runs. `/api/health/ready` runs `SELECT 1` and, with Redis, a `PING`, each bounded to 2 s, and answers 503 when either fails. The compose healthcheck uses the ready route. |
 
 ## Telemetry (`backend/acf/telemetry.py`)
@@ -173,8 +173,11 @@ every pod create in every namespace. Helm can't own its release namespace, so th
 before the app on every install and upgrade: the chart's Secret (weight -10), then the migrate Job
 (`acf-migrate`), so the Job has `ACF_SECRET_KEY` and `ACF_DB_URL` even on the first install, when the
 release's ordinary objects don't exist yet. A hook Secret is the price: Helm leaves it on uninstall, which also
-keeps the encryption key with the database it belongs to. An `existingSecret` avoids it. The app pods mount the
-data claim at `ACF_DATA_DIR` and use the ServiceAccount of `rbac.yaml` for `kubectl`.
+keeps the encryption key with the database it belongs to, and a failed upgrade has already replaced it, so the
+Secret is a pre-rollback hook too. An `existingSecret` avoids it. Sandbox pods are the app's, not the
+release's: a pre-delete hook Job deletes them as the app's ServiceAccount while its RBAC and policies still
+exist, and the NetworkPolicies are kept (`helm.sh/resource-policy: keep`) for any pod it misses. The app pods
+mount the data claim at `ACF_DATA_DIR` and use the ServiceAccount of `rbac.yaml` for `kubectl`.
 `deploy/helm/acf/ci/smoke.py` installs it on a one-node cluster and drives it over `kubectl port-forward`.
 
 ## Skills (`backend/acf/skills.py`)

@@ -71,6 +71,7 @@ STOPPED = "Stopped by the user before this ran."
 JOB_STOPPED = "Stopped by the user."
 JOB_LOST = "This background command ended when the server restarted; its output is lost."
 MAX_JOBS = 8  # running background commands per chat
+STOPPED_RUNS_TIMEOUT = 10  # seconds that shutdown() waits for stopped runs and jobs after its grace
 
 SUMMARY_PROMPT = """Summarise the conversation above so you can continue the work without it. Write:
 ## Goal
@@ -644,7 +645,7 @@ async def shutdown(grace: float) -> None:
         run.stop()
     pending = [t for t in [*(r.task for r in runs()), *(j.task for j in jobs)] if t and not t.done()]
     if pending:
-        await asyncio.wait(pending, timeout=10)
+        await asyncio.wait(pending, timeout=STOPPED_RUNS_TIMEOUT)
 
 
 # ------------------------------------------------------------------ chat watchers

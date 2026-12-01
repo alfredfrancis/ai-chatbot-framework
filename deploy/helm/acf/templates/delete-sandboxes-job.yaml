@@ -1,0 +1,75 @@
+{{- /*
+Sandbox pods are the app's, not the release's: `helm uninstall` would leave them running once their
+NetworkPolicies are gone. This pre-delete hook deletes them first, as the app's ServiceAccount, while its RBAC and
+admission policies still exist (Helm deletes the release's objects after pre-delete hooks). The NetworkPolicies
+are kept (helm.sh/resource-policy) in case this fails, or a pod starts after it.
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "acf.suffixedName" (dict "root" . "suffix" "delete-sandboxes") }}
+  labels:
+    {{- include "acf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: delete-sandboxes
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 180
+  template:
+    metadata:
+      labels:
+        {{- include "acf.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: delete-sandboxes
+    spec:
+      serviceAccountName: {{ include "acf.serviceAccount" . }}
+      automountServiceAccountToken: true
+      restartPolicy: Never
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "acf.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: delete-sandboxes
+          image: {{ include "acf.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # No --request-timeout: with it, kubectl skips the in-cluster config and calls localhost:8080.
+          command:
+            - kubectl
+            - delete
+            - pod
+            - --selector=acf.sandbox=1
+            - --namespace={{ .Release.Namespace }}
+            - --wait
+            - --ignore-not-found
+            - --timeout=60s
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            {{- include "acf.containerSecurityContext" . | trim | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -24,7 +24,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       annotations:
-        # New secret values restart the pods.
+        # New secret values restart the pods. The hash covers secretKey, so it gives no secret away.
         checksum/secret: {{ include "acf.secretData" . | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -102,11 +102,11 @@ spec:
               value: {{ .Values.llm.baseUrl | quote }}
             {{- include "acf.secretEnv" (dict "root" . "names" (list "ACF_SECRET_KEY" "ACF_DB_URL" "ACF_REDIS_URL" "ACF_LLM_API_KEY")) | trim | nindent 12 }}
             {{- range $name, $value := .Values.otel }}
-            - name: {{ $name }}
+            - name: {{ $name | quote }}
               value: {{ $value | quote }}
             {{- end }}
             {{- range $name, $value := .Values.env }}
-            - name: {{ $name }}
+            - name: {{ $name | quote }}
               value: {{ $value | quote }}
             {{- end }}
             {{- with .Values.extraEnv }}

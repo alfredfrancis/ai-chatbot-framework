@@ -168,8 +168,9 @@ Taking a stopping process out of the rotation is the orchestrator's job: the pro
 socket when SIGTERM arrives, before its readiness check could report anything. With compose, Caddy looks up
 the app processes every 5 s and sends a request that a stopping process refuses to another one. On
 Kubernetes, give the app container a `preStop` hook that sleeps a few seconds (`sleep 5`), so the pod is
-removed from the Service's endpoints before SIGTERM arrives, and set `terminationGracePeriodSeconds` above
-that sleep plus `ACF_SHUTDOWN_GRACE` (for example 40). The [Helm chart](#kubernetes) does both.
+removed from the Service's endpoints before SIGTERM arrives, and set `terminationGracePeriodSeconds` to that
+sleep plus `ACF_SHUTDOWN_GRACE` plus 20 s, for the app to then stop what is still running (up to 10 s), close
+its connections and flush telemetry (up to 5 s). For example 45. The [Helm chart](#kubernetes) does both.
 
 Across several machines, every app process needs the same PostgreSQL, Redis and Docker proxy, and the data
 folder at the same path (shared storage), because sandboxes mount workspaces from the Docker host. Details:
@@ -192,8 +193,12 @@ default, in one release; drop or rename what the code no longer uses in a later 
 
 ### Kubernetes
 
-The Helm chart in [deploy/helm/acf](deploy/helm/acf) runs the app on Kubernetes 1.30 or later, with each
-user's sandbox as a pod (`ACF_SANDBOX=kubernetes`) in the release's namespace. You bring:
+The Helm chart in [deploy/helm/acf](deploy/helm/acf) runs the app on Kubernetes 1.30 or later (the first
+release with ValidatingAdmissionPolicy), with each user's sandbox as a pod (`ACF_SANDBOX=kubernetes`) in the
+release's namespace. The app image's `kubectl` is 1.34, which upstream supports against API servers 1.33 to
+1.35. The app only gets, creates, deletes and execs into pods, and the chart's cluster tests run on k3s 1.32,
+outside that range. Install one release per namespace: the guardrails' Role, RoleBinding and NetworkPolicies
+have fixed names. You bring:
 
 - **PostgreSQL**, and **Redis** for more than one replica. The chart runs neither.
 - **A ReadWriteMany volume** for `ACF_DATA_DIR` (NFS, EFS, Filestore, CephFS, ...), writable by uid 10001.
@@ -202,7 +207,11 @@ user's sandbox as a pod (`ACF_SANDBOX=kubernetes`) in the release's namespace. Y
 - **The two images**: the app image, which includes `kubectl`, and the sandbox image.
 
 Create the namespace with Pod Security `restricted` first. The chart refuses a namespace without the labels,
-and `helm install --create-namespace` makes one without them:
+but only where it can read the namespace. The check doesn't run under `helm template`, `--dry-run` without
+`=server`, or Argo CD and other tools that render with `helm template`. It also misses
+`helm install --create-namespace`, which makes the namespace without the labels after the check. Label the
+namespace yourself in all of these cases. Without the labels, the admission policy still holds sandbox pods to
+their limits, but nothing holds other pods in the namespace to `restricted`:
 
 ```sh
 kubectl create namespace acf
@@ -224,7 +233,8 @@ Every value is described in [values.yaml](deploy/helm/acf/values.yaml);
   read-only root filesystem. Liveness is `/api/health`, readiness `/api/health/ready`. A stopping pod sleeps
   `shutdown.preStopSleepSeconds` (10) so it leaves the Service's endpoints before SIGTERM, then gives
   running agents `shutdown.graceSeconds` (20, `ACF_SHUTDOWN_GRACE`); `terminationGracePeriodSeconds` is
-  both plus `shutdown.marginSeconds` (10). A Service, an optional Ingress (raise its timeouts for the chat
+  both plus `shutdown.marginSeconds` (20), which covers stopping the agents still running (up to 10 s),
+  then closing the bus and flushing telemetry (up to 5 s). A Service, an optional Ingress (raise its timeouts for the chat
   WebSockets), a PodDisruptionBudget and an optional CPU HorizontalPodAutoscaler. More than one replica
   needs Redis, and the chart refuses to render without it.
 - **Migrations.** A Job runs `acf-migrate` before every install and upgrade, as a Helm hook. The app runs
@@ -234,15 +244,28 @@ Every value is described in [values.yaml](deploy/helm/acf/values.yaml);
   spec in its namespace. Either give `secretKey`, `llm.apiKey`, `database.url` and `redis.url` as values,
   and the chart writes them into a Secret, or point `existingSecret` (keys `ACF_SECRET_KEY` and
   `ACF_LLM_API_KEY`), `database.existingSecret` and `redis.existingSecret` at Secrets you manage, such as the
-  `uri` key of a CloudNativePG cluster's app Secret. The chart's own Secret is a Helm hook too, so that it
-  exists before the migrate Job on the first install. As a hook, `helm uninstall` leaves it, and with it
-  `secretKey`, so a reinstall can still read the database's secrets. Delete it yourself when you are done.
+  `uri` key of a CloudNativePG cluster's app Secret. With `existingSecret`, the database and Redis URLs must
+  come from Secrets too. The pods carry a hash of the chart's Secret, so that new values restart them, and
+  that hash covers `secretKey`: without it, anyone who can read pods could guess a password in a URL offline.
+  The chart's own Secret is a Helm hook too, so that it exists before the migrate Job on the first install.
+  An upgrade replaces it before the migrate Job runs, so a failed upgrade leaves the new values in place;
+  `helm rollback` puts back the values of the revision it returns to. **Never change `secretKey`**: stored
+  secrets become unreadable. As a hook, `helm uninstall` leaves the Secret, and with it `secretKey`, so a
+  reinstall can still read the database's secrets. Delete it yourself when you are done.
 - **The data volume.** A ReadWriteMany claim (`persistence.storageClass`, `persistence.size`), or
   `persistence.existingClaim`. `helm uninstall` keeps it unless `persistence.keep=false`.
 - **Sandbox guardrails.** [deploy/kubernetes/](deploy/kubernetes/README.md) rendered for the release: the
   app's ServiceAccount with its RBAC, the ValidatingAdmissionPolicies (cluster-scoped, named after the
   namespace) and the NetworkPolicies. The chart reads those files themselves through
   `deploy/helm/acf/guardrails/`, so the chart and the plain manifests can't drift.
+- **Uninstalling.** Sandbox pods belong to the app, not to the release. Before `helm uninstall` deletes the
+  release, a hook Job deletes them as the app's ServiceAccount. The NetworkPolicies outlive the release
+  (`helm.sh/resource-policy: keep`), so a sandbox pod that the hook missed or that started after it (or one
+  left by `helm uninstall --no-hooks`) stays cut off. A reinstall of the same release takes them over. To remove
+  everything, check that no pod is left, then delete the policies:
+  `kubectl -n acf get pods -l acf.sandbox=1` and
+  `kubectl -n acf delete networkpolicy acf-sandbox-ingress acf-sandbox-egress`. If the hook fails,
+  `helm uninstall` stops and leaves the release and the Job's logs (`kubectl -n acf logs job/acf-delete-sandboxes`).
 
 Not covered: Kubernetes has no per-pod process limit, so set the kubelet's `podPidsLimit` on the nodes that
 run sandboxes. A gVisor RuntimeClass (`sandbox.runtimeClass`) is checked by the admission policy but untested
