@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import json
 import shutil
@@ -40,6 +41,8 @@ DATA = Path("/opt/acf-k3-data") / NS
 PORT = 18080
 APP = "app.kubernetes.io/component=app"
 REDIS = f"redis://redis.{DEPS}.svc.cluster.local:6379/0"
+KEPT_POLICIES = ("acf-sandbox-ingress", "acf-sandbox-egress")
+BAD_DB = "postgresql://acf:acf@no-such-host.invalid:5432/acf"
 
 
 def run(*args: str, stdin: str | None = None, check: bool = True, timeout: float = 600) -> subprocess.CompletedProcess:
@@ -70,12 +73,25 @@ def migrate_job() -> dict:
     return json.loads(kubectl("get", "job", f"{RELEASE}-migrate", "-n", NS, "-o", "json").stdout)
 
 
+def secret_value(key: str) -> str:
+    data = json.loads(kubectl("get", "secret", RELEASE, "-n", NS, "-o", "json").stdout)["data"]
+    return base64.b64decode(data[key]).decode()
+
+
+def good_db_url() -> str:
+    for line in VALUES.read_text().splitlines():
+        if line.strip().startswith("url: postgresql://"):
+            return line.split("url:", 1)[1].strip()
+    raise AssertionError(f"no database url in {VALUES}")
+
+
 def install_args(*extra: str) -> list[str]:
     return [RELEASE, str(CHART), "-n", NS, "-f", str(VALUES), "--wait", "--timeout", "5m", *extra]
 
 
 def cleanup() -> None:
     helm("uninstall", RELEASE, "-n", NS, "--wait", check=False)
+    kubectl("delete", "networkpolicy", *KEPT_POLICIES, "-n", NS, "--ignore-not-found", "--wait", check=False)
     for kind in ("validatingadmissionpolicybinding", "validatingadmissionpolicy"):
         names = [f"acf-sandbox-pods-{NS}", f"acf-sandbox-access-{NS}"]
         kubectl("delete", kind, *names, "--ignore-not-found", "--wait", check=False)
@@ -289,6 +305,57 @@ class Smoke:
             f"the app: {res.stderr.strip()[:90]!r}; with a foreign image: refused by acf-sandbox-pods-{NS}"
         )
 
+    async def step7_rollback_restores_secret(self) -> str:
+        good = good_db_url()
+        assert secret_value("ACF_DB_URL") == good, "the Secret does not start on the good database URL"
+        revisions = json.loads(helm("history", RELEASE, "-n", NS, "-o", "json").stdout)
+        last_good = max(r["revision"] for r in revisions if r["status"] in ("deployed", "superseded"))
+        failed = helm(
+            "upgrade",
+            *install_args("--set", f"database.url={BAD_DB}", "--set", "migrate.backoffLimit=0"),
+            check=False,
+        )
+        assert failed.returncode != 0, "the upgrade with an unreachable database succeeded"
+        broken = secret_value("ACF_DB_URL")
+        assert broken == BAD_DB, f"the failed upgrade left the Secret at {broken!r}"
+        status = json.loads(helm("status", RELEASE, "-n", NS, "-o", "json").stdout)["info"]["status"]
+        assert status == "failed", status
+        helm("rollback", RELEASE, str(last_good), "-n", NS, "--wait", "--timeout", "5m")
+        restored = secret_value("ACF_DB_URL")
+        assert restored == good, f"after rollback the Secret holds {restored!r}"
+        # Fresh pods read the restored Secret at start: they are ready only if it works.
+        for pod in app_pods():
+            kubectl("delete", "pod", pod, "-n", NS, "--wait")
+        kubectl("rollout", "status", f"deploy/{RELEASE}", "-n", NS, "--timeout=180s")
+        pods = app_pods()
+        assert len(pods) == 2, pods
+        ready = []
+        for pod in pods:
+            with forward(f"pod/{pod}", 8000) as base:
+                async with httpx.AsyncClient(base_url=base, timeout=30) as http:
+                    ready.append((await http.get("/api/health/ready")).json())
+        assert ready == [{"db": "ok", "bus": "ok"}] * 2, ready
+        reason = failed.stderr.strip().splitlines()[-1].strip("\t* ")[:100]
+        return (
+            f"upgrade to {BAD_DB.split('@')[1]} failed ({reason}); Secret held "
+            f"the bad URL; rollback to revision {last_good} put back {good.split('@')[1]}; pods {pods} ready {ready[0]}"
+        )
+
+    async def step8_uninstall_removes_sandboxes(self) -> str:
+        selector = ["get", "pods", "-n", NS, "-l", "acf.sandbox=1", "-o", "json"]
+        before = [p["metadata"]["name"] for p in json.loads(kubectl(*selector).stdout)["items"]]
+        assert before, "no sandbox pod to uninstall under"
+        helm("uninstall", RELEASE, "-n", NS, "--wait", "--timeout", "5m")
+        left = [p["metadata"]["name"] for p in json.loads(kubectl(*selector).stdout)["items"]]
+        assert not left, f"sandbox pods outlived the release: {left}"
+        gone = helm("status", RELEASE, "-n", NS, check=False)
+        assert gone.returncode != 0, "the release is still installed"
+        policies = json.loads(kubectl("get", "networkpolicy", "-n", NS, "-o", "json").stdout)["items"]
+        names = sorted(p["metadata"]["name"] for p in policies)
+        missing = [n for n in KEPT_POLICIES if n not in names]
+        assert not missing, f"the chart should keep its NetworkPolicies; missing {missing}, found {names}"
+        return f"uninstalled; sandbox pods {before} deleted, none left; NetworkPolicies kept: {names}"
+
     async def run(self) -> bool:
         steps = [
             self.step0_install,
@@ -298,6 +365,8 @@ class Smoke:
             self.step4_upgrade_runs_migrate,
             self.step5_two_replicas,
             self.step6_sandbox_admitted,
+            self.step7_rollback_restores_secret,
+            self.step8_uninstall_removes_sandboxes,
         ]
         for step in steps:
             name = step.__name__
