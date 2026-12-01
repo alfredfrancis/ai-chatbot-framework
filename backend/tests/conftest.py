@@ -161,6 +161,9 @@ def docker_available() -> bool:
 K8S_NAMESPACE = os.environ.get("ACF_TEST_K8S_NAMESPACE", "")
 K8S_CLAIM = "acf-data"
 K8S_APP = "acf"  # the app's ServiceAccount
+# A RuntimeClass the guardrails don't allow. The tests make it, so the admission policy refuses it on any cluster
+# (a missing RuntimeClass is refused earlier, by the API server, before the policy runs).
+K8S_OTHER_RUNTIME = f"{K8S_NAMESPACE}-other-runtime"
 K8S_IMAGE = os.environ.get("ACF_TEST_SANDBOX_IMAGE", "python:3.12-alpine")
 GUARDRAILS = Path(__file__).resolve().parents[2] / "deploy" / "kubernetes"
 # The tests' own kubectl calls are the cluster admin's, whatever KUBECONFIG the app is given.
@@ -272,8 +275,15 @@ def k8s_cluster(acf_env, tmp_path_factory):
             "resources": {"requests": {"storage": "1Gi"}},
         },
     }
+    other_runtime = {
+        "apiVersion": "node.k8s.io/v1",
+        "kind": "RuntimeClass",
+        "metadata": {"name": K8S_OTHER_RUNTIME, "labels": {"acf.test": K8S_NAMESPACE}},
+        "handler": "runc",
+    }
     kubectl("apply", "-f", "-", stdin=volume)
     kubectl("apply", "-f", "-", stdin=claim)
+    kubectl("apply", "-f", "-", stdin=other_runtime)
     kubectl("wait", "-n", K8S_NAMESPACE, "--for=jsonpath={.status.phase}=Bound", f"pvc/{K8S_CLAIM}", "--timeout=60s")
     cluster = json.loads(kubectl("config", "view", "--raw", "--minify", "-o", "json").stdout)["clusters"][0]
     token = kubectl("create", "token", K8S_APP, "-n", K8S_NAMESPACE, "--duration=4h").stdout.strip()
@@ -290,6 +300,7 @@ def k8s_cluster(acf_env, tmp_path_factory):
     yield K8S_NAMESPACE, str(app_kubeconfig)
     kubectl("delete", "-f", "-", "--ignore-not-found", "--wait", stdin=rendered, check=False)
     kubectl("delete", "pv", pv, "--wait", check=False)
+    kubectl("delete", "runtimeclass", K8S_OTHER_RUNTIME, "--ignore-not-found", check=False)
 
 
 @pytest.fixture

@@ -9,7 +9,15 @@ import pytest
 
 from acf import workspace
 from acf.sandbox import KubernetesSandbox
-from tests.conftest import K8S_APP, guardrails, kubectl, kubernetes_available, plain_pod, wait_for_admission_policy
+from tests.conftest import (
+    K8S_APP,
+    K8S_OTHER_RUNTIME,
+    guardrails,
+    kubectl,
+    kubernetes_available,
+    plain_pod,
+    wait_for_admission_policy,
+)
 
 pytestmark = [pytest.mark.kubernetes, pytest.mark.skipif(not kubernetes_available(), reason="no Kubernetes cluster")]
 
@@ -108,7 +116,10 @@ UNSAFE = {
     "root": (lambda p: p["spec"]["securityContext"].update(runAsUser=0, runAsNonRoot=False), "non-root user"),
     "root group": (lambda p: p["spec"]["securityContext"].update(runAsGroup=0), "non-root user and group"),
     "a ServiceAccount token": (lambda p: p["spec"].update(automountServiceAccountToken=True), VOLUME),
-    "another runtime": (lambda p: p["spec"].update(runtimeClassName="crun"), "the cluster's default runtime"),
+    "another runtime": (
+        lambda p: p["spec"].update(runtimeClassName=K8S_OTHER_RUNTIME),
+        "the cluster's default runtime",
+    ),
     "an init container": (
         lambda p: p["spec"].update(initContainers=[copy.deepcopy(_c(p)) | {"name": "init"}]),
         "one container",
