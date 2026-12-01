@@ -32,8 +32,10 @@ cat deploy/kubernetes/*.yaml | envsubst '$NAMESPACE $SERVICE_ACCOUNT $IMAGE $DAT
 
 The two ValidatingAdmissionPolicies and their bindings are cluster-scoped and named after the namespace
 (`acf-sandbox-pods-<namespace>`, `acf-sandbox-access-<namespace>`). They need Kubernetes 1.30 or later. The
-NetworkPolicies need a network plugin that enforces them (Calico, Cilium, k3s's built-in kube-router; not
-plain flannel).
+NetworkPolicies need a network plugin that enforces them from a pod's first packet (Calico, Cilium, k3s's
+built-in kube-router; not plain flannel). The agent runs commands as soon as its sandbox pod is ready, so a plugin
+that applies policies a moment later leaves that moment open: in CI, kind's default kindnet let a just-started
+sandbox reach the API server, the node and the metadata address in one of two runs. CI runs kind with Calico.
 
 **The app must use this ServiceAccount's token.** The policies match requests by that identity only
 (`system:serviceaccount:<NAMESPACE>:<SERVICE_ACCOUNT>`). Run the app's pods with `serviceAccountName` set to

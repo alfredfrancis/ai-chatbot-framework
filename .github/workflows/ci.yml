@@ -173,6 +173,9 @@ jobs:
           cat > "$RUNNER_TEMP/kind.yaml" <<EOF
           kind: Cluster
           apiVersion: kind.x-k8s.io/v1alpha4
+          networking:
+            disableDefaultCNI: true # Calico below: it enforces NetworkPolicy from a pod's first packet
+            podSubnet: 192.168.0.0/16
           nodes:
             - role: control-plane
               extraMounts:
@@ -185,6 +188,15 @@ jobs:
           kubectl_version: v1.37.1
           cluster_name: acf
           config: ${{ runner.temp }}/kind.yaml
+          wait: 0s # no CNI yet: the node is Ready once Calico runs
+      # kindnet (kind's default CNI) let a just-started sandbox reach the API server, the node and metadata in one
+      # of two runs, before its policies took effect. Calico drops a pod's traffic until its policy is in place.
+      - name: Install Calico
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.30.2/manifests/calico.yaml
+          kubectl -n kube-system rollout status daemonset/calico-node --timeout=300s
+          kubectl wait --for=condition=Ready nodes --all --timeout=300s
+          kubectl -n kube-system rollout status deployment/coredns --timeout=300s
       - name: Kubernetes sandbox and guardrail tests (as the runner's non-root user)
         working-directory: backend
         env:
