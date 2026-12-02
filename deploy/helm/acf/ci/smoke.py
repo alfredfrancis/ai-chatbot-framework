@@ -323,12 +323,14 @@ class Smoke:
         helm("rollback", RELEASE, str(last_good), "-n", NS, "--wait", "--timeout", "5m")
         restored = secret_value("ACF_DB_URL")
         assert restored == good, f"after rollback the Secret holds {restored!r}"
-        # Fresh pods read the restored Secret at start: they are ready only if it works.
-        for pod in app_pods():
-            kubectl("delete", "pod", pod, "-n", NS, "--wait")
+        # The step the docs give operators after rolling back from a failed upgrade: app pods that started in
+        # between read the failed upgrade's values and keep them. Fresh pods are ready only if the restored
+        # Secret works.
+        before = app_pods()
+        kubectl("rollout", "restart", f"deploy/{RELEASE}", "-n", NS)
         kubectl("rollout", "status", f"deploy/{RELEASE}", "-n", NS, "--timeout=180s")
         pods = app_pods()
-        assert len(pods) == 2, pods
+        assert len(pods) == 2 and not set(pods) & set(before), (before, pods)
         ready = []
         for pod in pods:
             with forward(f"pod/{pod}", 8000) as base:
@@ -338,7 +340,9 @@ class Smoke:
         reason = failed.stderr.strip().splitlines()[-1].strip("\t* ")[:100]
         return (
             f"upgrade to {BAD_DB.split('@')[1]} failed ({reason}); Secret held "
-            f"the bad URL; rollback to revision {last_good} put back {good.split('@')[1]}; pods {pods} ready {ready[0]}"
+            f"the bad URL; rollback to revision {last_good} put back {good.split('@')[1]}; then `kubectl rollout "
+            f"restart` (pods started after a failed upgrade keep its values): pods {before} replaced by {pods}, "
+            f"ready {ready[0]}"
         )
 
     async def step8_uninstall_removes_sandboxes(self) -> str:

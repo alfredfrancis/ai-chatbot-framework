@@ -234,7 +234,7 @@ Every value is described in [values.yaml](deploy/helm/acf/values.yaml);
   `shutdown.preStopSleepSeconds` (10) so it leaves the Service's endpoints before SIGTERM, then gives
   running agents `shutdown.graceSeconds` (20, `ACF_SHUTDOWN_GRACE`); `terminationGracePeriodSeconds` is
   both plus `shutdown.marginSeconds` (20), which covers stopping the agents still running (up to 10 s),
-  then closing the bus and flushing telemetry (up to 5 s). A Service, an optional Ingress (raise its timeouts for the chat
+  then closing the bus and flushing telemetry (up to 5 s each). A Service, an optional Ingress (raise its timeouts for the chat
   WebSockets), a PodDisruptionBudget and an optional CPU HorizontalPodAutoscaler. More than one replica
   needs Redis, and the chart refuses to render without it.
 - **Migrations.** A Job runs `acf-migrate` before every install and upgrade, as a Helm hook. The app runs
@@ -252,6 +252,13 @@ Every value is described in [values.yaml](deploy/helm/acf/values.yaml);
   `helm rollback` puts back the values of the revision it returns to. **Never change `secretKey`**: stored
   secrets become unreadable. As a hook, `helm uninstall` leaves the Secret, and with it `secretKey`, so a
   reinstall can still read the database's secrets. Delete it yourself when you are done.
+- **Rolling back.** Two limits apply when you roll back from a failed upgrade:
+  - Only a revision whose Secret is a pre-rollback hook puts the Secret back. Revisions made by the chart
+    before that change don't have one, so the Secret keeps the failed upgrade's values.
+    `helm get hooks acf -n acf --revision <n>` shows the revision's hooks. To return to such a revision, run
+    `helm upgrade` with its values (`helm get values acf -n acf --revision <n> -o yaml`) instead.
+  - App pods that started between the failed upgrade and the rollback read the failed upgrade's values, and
+    keep them. Restart the app after the rollback: `kubectl -n acf rollout restart deployment/acf`.
 - **The data volume.** A ReadWriteMany claim (`persistence.storageClass`, `persistence.size`), or
   `persistence.existingClaim`. `helm uninstall` keeps it unless `persistence.keep=false`.
 - **Sandbox guardrails.** [deploy/kubernetes/](deploy/kubernetes/README.md) rendered for the release: the
@@ -259,13 +266,27 @@ Every value is described in [values.yaml](deploy/helm/acf/values.yaml);
   namespace) and the NetworkPolicies. The chart reads those files themselves through
   `deploy/helm/acf/guardrails/`, so the chart and the plain manifests can't drift.
 - **Uninstalling.** Sandbox pods belong to the app, not to the release. Before `helm uninstall` deletes the
-  release, a hook Job deletes them as the app's ServiceAccount. The NetworkPolicies outlive the release
-  (`helm.sh/resource-policy: keep`), so a sandbox pod that the hook missed or that started after it (or one
-  left by `helm uninstall --no-hooks`) stays cut off. A reinstall of the same release takes them over. To remove
-  everything, check that no pod is left, then delete the policies:
-  `kubectl -n acf get pods -l acf.sandbox=1` and
-  `kubectl -n acf delete networkpolicy acf-sandbox-ingress acf-sandbox-egress`. If the hook fails,
-  `helm uninstall` stops and leaves the release and the Job's logs (`kubectl -n acf logs job/acf-delete-sandboxes`).
+  release, a hook Job scales the app to 0, deletes the app's RoleBinding (`acf-sandboxes`) so that nothing
+  holding the app's token can start a sandbox, waits for the app pods to stop, and then deletes the sandbox
+  pods. The hook has its own ServiceAccount, Role and RoleBinding, made as hooks too, so it also runs when a
+  first install failed before the release's objects were made. The access admission policy lets that
+  ServiceAccount delete only sandbox pods. The NetworkPolicies outlive the release
+  (`helm.sh/resource-policy: keep`), so a sandbox pod that the hook missed (or one left by
+  `helm uninstall --no-hooks`) stays cut off. A reinstall of the same release takes them over. Delete them
+  only when no sandbox pod is left, and before you install under another release name, because a release
+  can't take over another release's objects:
+  ```sh
+  kubectl -n acf get pods -l acf.sandbox=1          # must list no pod
+  kubectl -n acf delete networkpolicy acf-sandbox-ingress acf-sandbox-egress
+  ```
+  If the hook fails, `helm uninstall` stops and leaves the release (scaled to 0, perhaps without the app's
+  RoleBinding) and the Job's logs (`kubectl -n acf logs job/acf-delete-sandboxes`). Run `helm uninstall`
+  again once the cause is fixed. `helm uninstall --no-hooks` removes the release without the hook. After it,
+  delete the sandbox pods and what the hook left:
+  ```sh
+  kubectl -n acf delete pod -l acf.sandbox=1
+  kubectl -n acf delete job,serviceaccount,role,rolebinding -l app.kubernetes.io/component=delete-sandboxes
+  ```
 
 Not covered: Kubernetes has no per-pod process limit, so set the kubelet's `podPidsLimit` on the nodes that
 run sandboxes. A gVisor RuntimeClass (`sandbox.runtimeClass`) is checked by the admission policy but untested

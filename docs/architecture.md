@@ -175,9 +175,11 @@ before the app on every install and upgrade: the chart's Secret (weight -10), th
 release's ordinary objects don't exist yet. A hook Secret is the price: Helm leaves it on uninstall, which also
 keeps the encryption key with the database it belongs to, and a failed upgrade has already replaced it, so the
 Secret is a pre-rollback hook too. An `existingSecret` avoids it. Sandbox pods are the app's, not the
-release's: a pre-delete hook Job deletes them as the app's ServiceAccount while its RBAC and policies still
-exist, and the NetworkPolicies are kept (`helm.sh/resource-policy: keep`) for any pod it misses. The app pods
-mount the data claim at `ACF_DATA_DIR` and use the ServiceAccount of `rbac.yaml` for `kubectl`.
+release's: a pre-delete hook Job scales the app to 0, deletes the app's RoleBinding (no one holding its token
+can start another sandbox), waits for the app pods to stop, and deletes the sandbox pods, as a ServiceAccount
+of its own (made as a hook too, so it works even when a failed first install made no release objects) that
+the access policy holds to sandbox pods. The NetworkPolicies are kept (`helm.sh/resource-policy: keep`) for
+any pod it misses. The app pods mount the data claim at `ACF_DATA_DIR` and use the ServiceAccount of `rbac.yaml` for `kubectl`.
 `deploy/helm/acf/ci/smoke.py` installs it on a one-node cluster and drives it over `kubectl port-forward`.
 
 ## Skills (`backend/acf/skills.py`)

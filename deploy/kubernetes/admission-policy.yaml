@@ -10,7 +10,8 @@
 #                         is configured. Pod Security (namespace.yaml) refuses much of this too; this policy
 #                         doesn't rely on it.
 #   acf-sandbox-access-*  it deletes only sandbox pods, and execs only into pods with a sandbox's name (an
-#                         exec request names its pod but doesn't carry it)
+#                         exec request names its pod but doesn't carry it). The Helm chart's uninstall hook,
+#                         ServiceAccount acf-delete-sandboxes, is held to the same: it deletes only sandbox pods
 #
 # The image, claim and RuntimeClass are the first variables of acf-sandbox-pods-*, not a params ConfigMap:
 # on Kubernetes 1.32 (k3s) a binding with paramRef to a ConfigMap that did exist still reported "no params
@@ -161,7 +162,9 @@ spec:
         resources: ["pods/exec", "pods/attach", "pods/portforward"]
   matchConditions:
     - name: from-the-app
-      expression: request.userInfo.username == "system:serviceaccount:${NAMESPACE}:${SERVICE_ACCOUNT}"
+      expression: >-
+        request.userInfo.username in ["system:serviceaccount:${NAMESPACE}:${SERVICE_ACCOUNT}",
+        "system:serviceaccount:${NAMESPACE}:acf-delete-sandboxes"]
   validations:
     - expression: >-
         request.name.matches("^acf-sandbox-[1-9][0-9]*\\z") &&

@@ -43,7 +43,7 @@ secretKey: ""
 # redis.existingSecret). Without it, the chart writes secretKey, llm.apiKey, database.url and redis.url into a
 # Secret named after the release, made as a Helm hook before the migrate Job. An upgrade replaces that Secret
 # before the migrate Job runs, so a failed upgrade leaves its values in place until `helm rollback`, which
-# puts back the previous revision's. `helm uninstall` leaves it (README, Kubernetes).
+# puts back the previous revision's (README, Kubernetes, for its limits). `helm uninstall` leaves it.
 existingSecret: ""
 
 # The server's default model; each user can pick another in Settings.
@@ -107,8 +107,10 @@ persistence:
 
 # Guardrails for sandbox pods, rendered from deploy/kubernetes/ (RBAC with the app's ServiceAccount,
 # ValidatingAdmissionPolicies, NetworkPolicies).
-# The NetworkPolicies outlive `helm uninstall`, which deletes the sandbox pods first (a pre-delete hook):
-# delete them with `kubectl -n <namespace> delete networkpolicy acf-sandbox-ingress acf-sandbox-egress`.
+# The NetworkPolicies outlive `helm uninstall`, which stops the app and deletes the sandbox pods first (a
+# pre-delete hook). Once `kubectl -n <namespace> get pods -l acf.sandbox=1` lists no pod, delete them with
+# `kubectl -n <namespace> delete networkpolicy acf-sandbox-ingress acf-sandbox-egress`, also before installing
+# under another release name.
 guardrails:
   # Refuse to install into a namespace that exists without the Pod Security labels of
   # deploy/kubernetes/namespace.yaml. Turn off only when Pod Security `restricted` applies to it some other
@@ -121,9 +123,9 @@ guardrails:
 
 # Stopping an app pod: the preStop sleep takes it out of the Service's endpoints before SIGTERM, then
 # running agents get graceSeconds to finish (ACF_SHUTDOWN_GRACE). After that the app takes up to 10 seconds
-# to stop the agents still running, then closes its connections and flushes telemetry (up to 5 seconds):
-# marginSeconds covers those. terminationGracePeriodSeconds is preStopSleepSeconds + graceSeconds +
-# marginSeconds.
+# to stop the agents still running, then closes its connections and flushes telemetry (up to 5 seconds
+# each): marginSeconds covers those. terminationGracePeriodSeconds is preStopSleepSeconds + graceSeconds +
+# marginSeconds. `helm uninstall` waits that long, plus 30 seconds, for the app pods to stop.
 shutdown:
   preStopSleepSeconds: 10
   graceSeconds: 20

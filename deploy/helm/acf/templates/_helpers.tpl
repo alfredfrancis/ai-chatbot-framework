@@ -38,6 +38,12 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{ include "acf.fullname" . }}
 {{- end -}}
 
+{{/* terminationGracePeriodSeconds of the app pods (values.yaml, shutdown). */}}
+{{- define "acf.terminationGrace" -}}
+{{- $s := .Values.shutdown -}}
+{{- add (int $s.preStopSleepSeconds) (int $s.graceSeconds) (int $s.marginSeconds) -}}
+{{- end -}}
+
 {{- define "acf.dataClaim" -}}
 {{ .Values.persistence.existingClaim | default (include "acf.suffixedName" (dict "root" . "suffix" "data")) }}
 {{- end -}}

@@ -37,13 +37,15 @@ built-in kube-router; not plain flannel). The agent runs commands as soon as its
 that applies policies a moment later leaves that moment open: in CI, kind's default kindnet let a just-started
 sandbox reach the API server, the node and the metadata address in one of two runs. CI runs kind with Calico.
 They carry `helm.sh/resource-policy: keep`, which only Helm reads: `helm uninstall` leaves them, so a sandbox
-pod that outlives the release stays cut off. Delete them once no pod has the label `acf.sandbox=1`. Sandbox pods
-are the app's, not a deployment's: delete them before you remove the guardrails
-(`kubectl -n <namespace> delete pod -l acf.sandbox=1`). The chart does this on uninstall.
+pod that outlives the release stays cut off. Sandbox pods are the app's, not a deployment's: stop the app, then
+delete them before you remove the guardrails (`kubectl -n <namespace> delete pod -l acf.sandbox=1`). The
+chart does this on uninstall. Delete the NetworkPolicies only once
+`kubectl -n <namespace> get pods -l acf.sandbox=1` lists no pod.
 
 **The app must use this ServiceAccount's token.** The policies match requests by that identity only
-(`system:serviceaccount:<NAMESPACE>:<SERVICE_ACCOUNT>`). Run the app's pods with `serviceAccountName` set to
-it, and don't give the app a `KUBECONFIG` with other credentials: an admin's kubeconfig, or another
+(`system:serviceaccount:<NAMESPACE>:<SERVICE_ACCOUNT>`), and `acf-sandbox-access-*` also matches the Helm
+chart's uninstall hook (`acf-delete-sandboxes`), so that it deletes only sandbox pods. Run the app's pods
+with `serviceAccountName` set to it, and don't give the app a `KUBECONFIG` with other credentials: an admin's kubeconfig, or another
 ServiceAccount's token, bypasses every check here. `kubectl auth whoami`, run as the app, shows the identity
 it uses.
 

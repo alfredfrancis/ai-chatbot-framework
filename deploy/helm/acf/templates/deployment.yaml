@@ -33,7 +33,7 @@ spec:
       # kubectl in the app uses this ServiceAccount's token; the guardrails limit it to sandbox pods.
       serviceAccountName: {{ include "acf.serviceAccount" . }}
       enableServiceLinks: false
-      terminationGracePeriodSeconds: {{ add (int $s.preStopSleepSeconds) (int $s.graceSeconds) (int $s.marginSeconds) }}
+      terminationGracePeriodSeconds: {{ include "acf.terminationGrace" . }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

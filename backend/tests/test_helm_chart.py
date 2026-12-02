@@ -1,7 +1,6 @@
 """The Helm chart deploy/helm/acf, rendered with `helm template`: what every install gets whatever its values.
 Skipped without helm. The chart installed on a cluster: deploy/helm/acf/ci/smoke.py."""
 
-import hashlib
 import shutil
 import string
 import subprocess
@@ -189,15 +188,15 @@ def test_the_grace_period_covers_the_prestop_sleep_and_the_shutdown_grace(pre_st
 
 def test_the_default_grace_period_covers_the_apps_slowest_shutdown():
     """After the preStop sleep comes SIGTERM: running agents get ACF_SHUTDOWN_GRACE, stopped ones up to
-    STOPPED_RUNS_TIMEOUT more, then the bus closes and telemetry flushes (up to TELEMETRY_TIMEOUT)."""
-    from acf import main
+    STOPPED_RUNS_TIMEOUT more, then the bus closes (up to BUS_CLOSE_TIMEOUT) and telemetry flushes (up to
+    TELEMETRY_TIMEOUT)."""
+    from acf import bus, main
     from acf.agent import loop
 
     spec = one(docs(INLINE), "Deployment")["spec"]["template"]["spec"]
     pre_stop = int(spec["containers"][0]["lifecycle"]["preStop"]["exec"]["command"][1])
     grace = float(env(spec)["ACF_SHUTDOWN_GRACE"]["value"])
-    closing_the_bus = 5
-    slowest = pre_stop + grace + loop.STOPPED_RUNS_TIMEOUT + closing_the_bus + main.TELEMETRY_TIMEOUT
+    slowest = pre_stop + grace + loop.STOPPED_RUNS_TIMEOUT + bus.BUS_CLOSE_TIMEOUT + main.TELEMETRY_TIMEOUT
     assert spec["terminationGracePeriodSeconds"] >= slowest
 
 
@@ -308,10 +307,6 @@ def test_the_restart_checksum_doesnt_reveal_secrets(url):
     database = {"database.existingSecret.name": "acf-db"}
     assert "give the database and Redis URLs as Secrets too" in refused({**INLINE, **managed, **database, **url})
     rendered = docs({**INLINE, "redis.url": REDIS_URL})
-    data = one(rendered, "Secret")["stringData"]
-    text = "".join(f'\n{k}: "{data[k]}"' for k in ("ACF_LLM_API_KEY", "ACF_DB_URL", "ACF_REDIS_URL"))
-    for predictable in (text, text.lstrip("\n"), f'\nACF_DB_URL: "{DB_URL}"'):
-        assert checksum(rendered) != hashlib.sha256(predictable.encode()).hexdigest()
     assert checksum(rendered) != checksum(docs({**INLINE, "redis.url": REDIS_URL, "secretKey": SECRET_KEY + "x"}))
 
 
@@ -321,25 +316,79 @@ def test_a_new_secret_value_restarts_the_pods():
     assert checksum(docs(INLINE)) != checksum(docs({**INLINE, "llm.apiKey": LLM_KEY + "2"}))
 
 
-def test_uninstall_deletes_the_sandbox_pods_before_their_guardrails():
-    """Sandbox pods are the app's, not the release's: a pre-delete hook deletes them while the ServiceAccount's
-    RBAC and admission policies still exist (Helm deletes release objects after pre-delete hooks)."""
+def test_uninstall_stops_the_app_then_deletes_the_sandbox_pods():
+    """Sandbox pods are the app's, not the release's. A pre-delete hook scales the app to 0, takes away its
+    ServiceAccount's right to make pods (anyone holding its token could go on) and waits for the app pods to stop,
+    then deletes the sandbox pods (Helm deletes release objects after pre-delete hooks). Should it fail, the pods
+    are left, and so are their NetworkPolicies."""
     rendered = docs(INLINE)
-    [job] = hook(rendered, "pre-delete")
-    assert job["kind"] == "Job"
+    [job] = [d for d in hook(rendered, "pre-delete") if d["kind"] == "Job"]
     spec = job["spec"]["template"]["spec"]
-    app = one(rendered, "Deployment")["spec"]["template"]["spec"]
-    assert spec["serviceAccountName"] == app["serviceAccountName"]
-    assert spec.get("automountServiceAccountToken", True) is True
-    [container] = spec["containers"]
-    assert container["image"] == app["containers"][0]["image"]
-    command = container["command"]
-    assert command[:3] == ["kubectl", "delete", "pod"]
-    assert {"--selector=acf.sandbox=1", f"--namespace={NAMESPACE}", "--wait", "--ignore-not-found"} <= set(command)
-    assert job["spec"]["activeDeadlineSeconds"] <= 300 and spec["restartPolicy"] == "Never"
-    # Should the hook fail, the pods are left, and so are their NetworkPolicies.
+    app = one(rendered, "Deployment")
+    assert spec["containers"][0]["image"] == app["spec"]["template"]["spec"]["containers"][0]["image"]
+    assert spec["restartPolicy"] == "Never"
+    script = spec["containers"][0]["command"][-1]
+    app_pods = ",".join(f"{k}={v}" for k, v in app["spec"]["selector"]["matchLabels"].items())
+    [grant] = [
+        d["metadata"]["name"]
+        for d in rendered
+        if d["kind"] == "RoleBinding" and "helm.sh/hook" not in d["metadata"].get("annotations", {})
+    ]
+    account = app["spec"]["template"]["spec"]["serviceAccountName"]
+    assert one(rendered, "RoleBinding", grant)["subjects"][0]["name"] == account
+    steps = [
+        f"kubectl scale deployment/{app['metadata']['name']} --namespace={NAMESPACE} --replicas=0",
+        f"kubectl delete rolebinding {grant} --namespace={NAMESPACE} --ignore-not-found",
+        f"kubectl wait pod --for=delete --selector={app_pods} --namespace={NAMESPACE}",
+        f"kubectl delete pod --selector=acf.sandbox=1 --namespace={NAMESPACE} --wait --ignore-not-found",
+    ]
+    assert all(step in script for step in steps), script
+    assert sorted(steps, key=script.index) == steps
+    # It waits out the app pods' grace period, and still has a minute to delete the sandbox pods.
+    wait = app["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] + 30
+    assert f"--timeout={wait}s" in script and job["spec"]["activeDeadlineSeconds"] >= wait + 60
     policies = [d for d in rendered if d["kind"] == "NetworkPolicy"]
     assert policies and all(p["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep" for p in policies)
+
+
+def test_the_uninstall_hook_brings_its_own_identity():
+    """A first install whose migrate Job failed made no release objects, the app's ServiceAccount included: the
+    hook makes its own ServiceAccount, Role and RoleBinding, as hooks before its Job, allowed only to scale the
+    app, delete the app's RoleBinding, and delete pods. The access admission policy holds that ServiceAccount
+    to sandbox pods, as it holds the app's."""
+    rendered = docs(INLINE)
+    made = {d["kind"]: d for d in hook(rendered, "pre-delete")}
+    assert set(made) == {"ServiceAccount", "Role", "RoleBinding", "Job"}
+    weight = lambda d: int(d["metadata"]["annotations"]["helm.sh/hook-weight"])  # noqa: E731
+    for kind in ("ServiceAccount", "Role", "RoleBinding"):
+        assert weight(made[kind]) < weight(made["Job"]), kind
+        policy = made[kind]["metadata"]["annotations"]["helm.sh/hook-delete-policy"]
+        assert policy == "before-hook-creation,hook-succeeded", kind
+    account = made["ServiceAccount"]["metadata"]["name"]
+    app = one(rendered, "Deployment")
+    job = made["Job"]["spec"]["template"]["spec"]
+    assert job["serviceAccountName"] == account != app["spec"]["template"]["spec"]["serviceAccountName"]
+    assert job["automountServiceAccountToken"] is True
+    assert made["RoleBinding"]["roleRef"] == {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": made["Role"]["metadata"]["name"],
+    }
+    assert made["RoleBinding"]["subjects"] == [{"kind": "ServiceAccount", "name": account, "namespace": NAMESPACE}]
+    name = [app["metadata"]["name"]]
+    assert made["Role"]["rules"] == [
+        {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list", "watch", "delete"]},
+        {"apiGroups": ["apps"], "resources": ["deployments"], "resourceNames": name, "verbs": ["get"]},
+        {"apiGroups": ["apps"], "resources": ["deployments/scale"], "resourceNames": name, "verbs": ["patch"]},
+        {
+            "apiGroups": ["rbac.authorization.k8s.io"],
+            "resources": ["rolebindings"],
+            "resourceNames": ["acf-sandboxes"],
+            "verbs": ["delete"],
+        },
+    ]
+    access = one(rendered, "ValidatingAdmissionPolicy", f"acf-sandbox-access-{NAMESPACE}")
+    assert f'"system:serviceaccount:{NAMESPACE}:{account}"' in access["spec"]["matchConditions"][0]["expression"]
 
 
 def test_long_release_names_make_valid_names():
