@@ -105,6 +105,9 @@ make lint         # ruff + tsc
   proxy to get a feature working without a test that the unsafe variant is still refused.
 - The server's model key only goes to the server's own provider and address (`LLMConfig.for_user`).
 - Columns holding secrets use `EncryptedText`; never put secrets in other columns.
+- The agent can make symlinks in its sandbox and the app sees the whole data volume: every workspace path the
+  app reads or writes on its own (memory, skills, the review) goes through `workspace.resolve` / `workspace.inside`,
+  never a bare `root / rel` (`tests/test_workspace_links.py`).
 - A model change needs a migration (`make migration m="…"`, then read and fix what it wrote);
   `tests/test_migrations.py` fails when models and migrations disagree. Never edit a released migration.
   Migrations are expand/contract: the previous release must keep working on the new schema (rolling
