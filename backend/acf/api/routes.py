@@ -9,12 +9,14 @@ from typing import Annotated, Any, Literal
 
 import anyio
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from acf import (
     __version__,
+    acp,
+    admin,
     apps,
     artifacts,
     bus,
@@ -33,11 +35,14 @@ from acf.agent import review, transcripts
 from acf.auth import (
     COOKIE,
     SESSION_DAYS,
+    Role,
     create_acp_token,
     create_session,
     current_user,
     delete_session,
     hash_password,
+    require_role,
+    sign_out_everywhere,
     verify_password,
 )
 from acf.db import AcpToken, Chat, Message, Project, Task, User, get_db, session_scope
@@ -61,7 +66,13 @@ class Credentials(BaseModel):
 
 
 def _user_dict(u: User) -> dict[str, Any]:
-    return {"id": u.id, "email": u.email, "name": u.name}
+    return {
+        "id": u.id,
+        "email": u.email,
+        "name": u.name,
+        "role": u.role,
+        "must_change_password": u.must_change_password,
+    }
 
 
 def _set_cookie(resp: Response, token: str) -> None:
@@ -127,7 +138,12 @@ def signup(body: Credentials, resp: Response, db: Session = Depends(get_db, scop
         raise HTTPException(403, "Sign-ups are closed on this server")
     if db.query(User).filter_by(email=email).first():
         raise HTTPException(409, "An account with this email already exists")
-    user = User(email=email, name=body.name.strip() or email.split("@")[0], password_hash=hash_password(body.password))
+    user = User(
+        email=email,
+        name=body.name.strip() or email.split("@")[0],
+        password_hash=hash_password(body.password),
+        role="member" if has_users else "owner",  # the first account on a server runs it
+    )
     db.add(user)
     db.flush()
     workspace.workspace_dir(user.id)
@@ -146,6 +162,8 @@ def login(body: Login, resp: Response, db: Session = Depends(get_db, scope="func
     user = db.query(User).filter_by(email=body.email.strip().lower()).first()
     if not user or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, "Wrong email or password")
+    if user.disabled_at is not None:
+        raise HTTPException(403, "This account is deactivated. Ask an admin to turn it back on.")
     _set_cookie(resp, create_session(db, user))
     return {"user": _user_dict(user)}
 
@@ -161,6 +179,29 @@ def logout(request: Request, resp: Response, db: Session = Depends(get_db, scope
 
 @router.get("/auth/me")
 def me(user: User = Depends(current_user)) -> dict:
+    return {"user": _user_dict(user)}
+
+
+class PasswordChange(BaseModel):
+    new_password: str = Field(min_length=8, max_length=200)
+    current_password: str = Field("", max_length=200)  # not asked after an admin's reset: signing in just used it
+
+
+@router.post("/auth/password")
+def change_password(
+    body: PasswordChange,
+    request: Request,
+    db: Session = Depends(get_db, scope="function"),
+    user: User = Depends(current_user),
+) -> dict:
+    """Choose a new password. Signs out every other session."""
+    if not user.must_change_password and not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(403, "Your current password is not right")
+    if verify_password(body.new_password, user.password_hash):
+        raise HTTPException(400, "Choose a password that is different from the one you have now")
+    user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
+    sign_out_everywhere(db, user.id, keep=request.cookies.get(COOKIE))
     return {"user": _user_dict(user)}
 
 
@@ -1013,3 +1054,132 @@ async def run_task_now(
             break
     chat_id = await task
     return {"chat_id": chat_id, "status": "done"}
+
+
+# ------------------------------------------------------------------ admin (see acf.admin): metadata only
+
+Admin = Annotated[User, Depends(require_role("admin"))]
+Owner = Annotated[User, Depends(require_role("owner"))]
+
+
+class RoleIn(BaseModel):
+    role: Role
+
+
+class DeleteUserIn(BaseModel):
+    confirm: str = Field(max_length=320)  # the person's email, typed again
+
+
+def _target(db: Session, user_id: int) -> User:
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(404, "Person not found")
+    return target
+
+
+def _refused(e: admin.Refused) -> HTTPException:
+    return HTTPException(e.status, e.message)
+
+
+@router.get("/admin/users")
+def admin_users(
+    actor: Admin,
+    db: Session = Depends(get_db, scope="function"),
+    q: str = Query("", max_length=200),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    limit: int = Query(50, ge=1, le=100),
+) -> dict:
+    return admin.search(db, q, offset, limit)
+
+
+@router.put("/admin/users/{user_id}/role")
+def admin_set_role(user_id: int, body: RoleIn, actor: Owner, db: Session = Depends(get_db, scope="function")) -> dict:
+    target = _target(db, user_id)
+    try:
+        admin.set_role(db, actor, target, body.role)
+    except admin.Refused as e:
+        raise _refused(e) from e
+    return admin.person(target)
+
+
+@router.post("/admin/users/{user_id}/deactivate")
+async def admin_deactivate(user_id: int, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+    """Turn the account off: it can't sign in, its sessions end, and what runs for it stops, in every process."""
+    target = _target(db, user_id)
+    try:
+        admin.deactivate(db, actor, target)
+    except admin.Refused as e:
+        raise _refused(e) from e
+    db.commit()  # signed out and refused everywhere before anything is stopped
+    await admin.cut_off(user_id)
+    return admin.person(target)
+
+
+@router.post("/admin/users/{user_id}/reactivate")
+def admin_reactivate(user_id: int, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+    target = _target(db, user_id)
+    try:
+        admin.reactivate(db, actor, target)
+    except admin.Refused as e:
+        raise _refused(e) from e
+    return admin.person(target)
+
+
+@router.post("/admin/users/{user_id}/reset-password")
+async def admin_reset_password(user_id: int, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+    """A temporary password, shown to the admin once; the person chooses a new one when they sign in with it."""
+    target = _target(db, user_id)
+    try:
+        password = admin.reset_password(db, actor, target)
+    except admin.Refused as e:
+        raise _refused(e) from e
+    db.commit()
+    await acp.sign_out(user_id)
+    return {"user": admin.person(target), "password": password}
+
+
+@router.post("/admin/users/{user_id}/sign-out")
+async def admin_sign_out(user_id: int, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+    target = _target(db, user_id)
+    try:
+        admin.sign_out(db, actor, target)
+    except admin.Refused as e:
+        raise _refused(e) from e
+    db.commit()
+    await acp.sign_out(user_id)
+    return admin.person(target)
+
+
+@router.delete("/admin/users/{user_id}")
+async def admin_delete_user(
+    user_id: int, body: DeleteUserIn, actor: Admin, db: Session = Depends(get_db, scope="function")
+) -> dict:
+    """Delete the account with its chats, tasks, skills, apps and files. Can't be undone."""
+    target = _target(db, user_id)
+    try:
+        admin.delete(db, actor, target, body.confirm)
+    except admin.Refused as e:
+        raise _refused(e) from e
+    db.commit()
+    await admin.cut_off(user_id)
+    await admin.forget(user_id)
+    return {"ok": True}
+
+
+@router.get("/admin/events")
+def admin_events(
+    actor: Admin,
+    db: Session = Depends(get_db, scope="function"),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    limit: int = Query(50, ge=1, le=100),
+) -> dict:
+    return admin.events(db, offset, limit)
+
+
+@router.get("/admin/events.csv")
+def admin_events_csv(actor: Admin, db: Session = Depends(get_db, scope="function")) -> PlainTextResponse:
+    return PlainTextResponse(
+        admin.events_csv(db),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="admin-log.csv"'},
+    )

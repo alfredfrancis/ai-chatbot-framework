@@ -70,3 +70,50 @@ export default function AuthPage({ onAuthed }: { onAuthed: (u: User) => void }) 
     </div>
   );
 }
+
+/** After an admin reset the password: the person chooses a new one before anything else. */
+export function ChangePasswordPage({ user, onDone, onSignOut }: { user: User; onDone: (u: User) => void; onSignOut: () => void }) {
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (password !== again) { setError("The two passwords don't match"); return; }
+    setError("");
+    setBusy(true);
+    try {
+      onDone((await api.post<{ user: User }>("/auth/password", { new_password: password })).user);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const signOut = async () => { await api.post("/auth/logout").catch(() => {}); onSignOut(); };
+
+  return (
+    <div className="auth">
+      <form className="auth-card" onSubmit={submit}>
+        <div className="brand-row"><Lockup size={32} /></div>
+        <h1>Choose a new password</h1>
+        <p>An admin reset the password for {user.email}. Choose a new one to continue.</p>
+        <div className="field">
+          <label htmlFor="new-password">New password</label>
+          <input id="new-password" className="input" type="password" required minLength={8} maxLength={200} value={password}
+            onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+          <span className="hint">At least 8 characters.</span>
+        </div>
+        <div className="field">
+          <label htmlFor="new-password-again">New password again</label>
+          <input id="new-password-again" className="input" type="password" required minLength={8} maxLength={200} value={again}
+            onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" />
+        </div>
+        {error && <div className="banner" role="alert">{error}</div>}
+        <button className="btn primary lg" type="submit" disabled={busy}>Save and continue</button>
+        <button type="button" className="btn ghost" onClick={signOut}>Sign out</button>
+      </form>
+    </div>
+  );
+}

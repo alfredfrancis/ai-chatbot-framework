@@ -816,3 +816,54 @@ ol.oui-steps { gap: var(--space-3); }
 .row-panel { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-2) 0 var(--space-1); }
 .btn.on { background: var(--bg-selected); color: var(--text); }
 .provider .lrow .grow { min-width: 0; flex-basis: 0; }
+
+/* ---------- dialogs: one question over the page, a bottom sheet on phones ---------- */
+.dialog-wrap { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: var(--space-4); background: var(--scrim); }
+.dialog { width: 100%; max-width: 480px; max-height: calc(100vh - 2 * var(--space-4)); overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4);
+  padding: var(--space-6); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
+.dialog h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.dialog-body { display: flex; flex-direction: column; gap: var(--space-4); color: var(--text-muted); }
+.dialog-body p { margin: 0; }
+.dialog-body label { color: var(--text); overflow-wrap: anywhere; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .dialog-wrap { align-items: flex-end; padding: 0; }
+  .dialog { max-width: none; border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding-bottom: var(--space-8); }
+  .dialog-actions .btn { flex: 1; height: var(--control-lg); }
+}
+
+/* ---------- admin: people and the admin log ---------- */
+.admin-tabs { align-self: flex-start; }
+.input.search { max-width: 360px; }
+.table-wrap { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-raised); }
+.table { width: 100%; border-collapse: collapse; }
+.table th { text-align: left; padding: 10px var(--space-4); font-size: 13px; font-weight: 500; color: var(--text-faint); background: var(--bg); border-bottom: 1px solid var(--border); }
+.table th:first-child { border-top-left-radius: var(--radius-lg); }
+.table th:last-child { border-top-right-radius: var(--radius-lg); }
+.table td { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); vertical-align: middle; }
+.table tbody tr:first-child td { border-top: 0; }
+.table tbody tr:hover { background: var(--bg-hover); }
+.table td.empty { text-align: center; color: var(--text-muted); padding: 40px var(--space-4); }
+.table .person .title { display: block; font-weight: 550; overflow-wrap: anywhere; }
+.table .person .meta { display: block; font-size: 14px; line-height: 20px; color: var(--text-muted); overflow-wrap: anywhere; }
+.table .person .you { font-weight: 400; color: var(--text-muted); }
+.table .status { white-space: nowrap; }
+.table .status .badge + .badge { margin-left: var(--space-1); }
+.table .badge.strong { color: var(--text); }
+.table .when { font-size: 14px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.table td.actions { width: 56px; text-align: right; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+/* Phones: each row is a block; people show name and the menu on the first line, role, status and last active below. */
+@media (max-width: 760px) {
+  .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .table, .table tbody { display: block; }
+  .table tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); }
+  .table tbody tr:first-child { border-top: 0; }
+  .table td { display: block; padding: 0; border: 0; }
+  .table td.empty { flex: 1; padding: var(--space-6) 0; }
+  .people td.person { flex: 1 1 0; min-width: 0; }
+  .people td.actions { width: auto; order: 1; }
+  .people tr::after { content: ""; order: 1; flex-basis: 100%; }
+  .people td.role, .people td.status, .people td.when { order: 2; }
+  .log tr { flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+}

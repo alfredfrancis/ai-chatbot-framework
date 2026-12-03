@@ -1,4 +1,20 @@
-export type User = { id: number; email: string; name: string };
+export type Role = "member" | "admin" | "owner";
+export type User = { id: number; email: string; name: string; role: Role; must_change_password: boolean };
+/** Roles from lowest to highest: each may do what the ones before it can. */
+export const ROLES: Role[] = ["member", "admin", "owner"];
+export const atLeast = (role: Role, min: Role) => ROLES.indexOf(role) >= ROLES.indexOf(min);
+/** An account as admins see it: metadata only, never chats or files. */
+export type Person = {
+  id: number; email: string; name: string; role: Role; status: "active" | "deactivated";
+  created_at: string; last_active_at: string | null; must_change_password: boolean;
+};
+export type AdminEvent = {
+  id: number; at: string; action: string;
+  actor_id: number | null; actor: string | null; actor_name: string | null;
+  target_user_id: number | null; target: string | null; target_name: string | null;
+  details: Record<string, string>;
+};
+export type Page<K extends string, T> = Record<K, T[]> & { total: number; offset: number; limit: number };
 export type FileEntry = { name: string; path: string; type: "dir" | "file"; size?: number; items?: number };
 export type Artifact = { path: string; name: string; kind: "uploaded" | "produced"; size: number; modified_at: string };
 export type Skill = { name: string; description: string; path: string; files: number; builtin: boolean };
@@ -113,7 +129,7 @@ export const api = {
   post: <T>(p: string, b: unknown = {}) => request<T>("POST", p, b),
   put: <T>(p: string, b: unknown) => request<T>("PUT", p, b),
   patch: <T>(p: string, b: unknown) => request<T>("PATCH", p, b),
-  del: <T>(p: string) => request<T>("DELETE", p),
+  del: <T>(p: string, b?: unknown) => request<T>("DELETE", p, b),
 };
 
 export async function uploadFile(path: string, file: File, field: Record<string, string> = {}) {

@@ -4,17 +4,34 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
+from collections.abc import Callable
 from datetime import timedelta
+from typing import Literal
 
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from acf import config, logs
-from acf.db import AcpToken, AuthSession, User, get_db, utcnow
+from acf.db import ORG_ID, AcpToken, AdminEvent, AuthSession, Organization, User, get_db, session_scope, utcnow
 
+log = logging.getLogger("acf.auth")
 COOKIE = "acf_session"
 SESSION_DAYS = 30
+SEEN_EVERY = timedelta(minutes=5)  # how stale users.last_seen_at may get before a request stamps it again
+
+Role = Literal["member", "admin", "owner"]
+ROLES: tuple[Role, ...] = ("member", "admin", "owner")  # lowest to highest: each may do what the ones before can
+
+
+def rank(role: str) -> int:
+    return ROLES.index(role) if role in ROLES else 0
+
+
+def active(user: User | None) -> User | None:
+    """The user, unless missing or deactivated: a deactivated account signs in nowhere."""
+    return user if user is not None and user.disabled_at is None else None
 
 
 def hash_password(password: str) -> str:
@@ -32,10 +49,36 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(digest.hex(), digest_hex)
 
 
+def ensure_org(db: Session) -> None:
+    """The one organization row. Migration 0007 makes it; a schema built without migrations (create_all) has none."""
+    if db.get(Organization, ORG_ID) is None:
+        db.add(Organization(id=ORG_ID))
+        db.flush()
+
+
+def _make_owner(db: Session, user: User) -> None:
+    db.add(
+        AdminEvent(
+            actor_id=None,
+            action="role_changed",
+            target_user_id=user.id,
+            details={"target": user.email, "from": user.role, "to": "owner", "by": "server"},
+        )
+    )
+    user.role = "owner"
+
+
 def ensure_admin(db: Session) -> User | None:
-    """Create the main account from ACF_ADMIN_* (if set), or reset its password to match."""
+    """At startup: the organization row, and its first owner. ACF_ADMIN_* (if set) is the main account: it is
+    created, or its password reset to match, and it is always an active owner (the way back in for whoever runs
+    the server). Without it, when no active owner is left, the oldest active account becomes the owner."""
+    ensure_org(db)
     s = config.settings
     if not s.admin_email:
+        has_owner = db.query(User.id).filter(User.role == "owner", User.disabled_at.is_(None)).first()
+        oldest = db.query(User).filter(User.disabled_at.is_(None)).order_by(User.created_at, User.id).first()
+        if not has_owner and oldest is not None:
+            _make_owner(db, oldest)
         return None
     from acf import skills, workspace
 
@@ -52,7 +95,11 @@ def ensure_admin(db: Session) -> User | None:
         skills.seed(user.id)
     elif not verify_password(s.admin_password, user.password_hash):
         user.password_hash = hash_password(s.admin_password)
+        user.must_change_password = False
         db.query(AuthSession).filter_by(user_id=user.id).delete()  # sign out sessions made with the old password
+    if user.role != "owner":
+        _make_owner(db, user)
+    user.disabled_at = None
     return user
 
 
@@ -78,11 +125,19 @@ def delete_session(db: Session, token: str) -> None:
         db.delete(row)
 
 
+def sign_out_everywhere(db: Session, user_id: int, keep: str | None = None) -> None:
+    """Delete the user's sessions (all, or all but the token `keep`)."""
+    q = db.query(AuthSession).filter(AuthSession.user_id == user_id)
+    if keep:
+        q = q.filter(AuthSession.token_hash != _token_hash(keep))
+    q.delete(synchronize_session=False)
+
+
 def user_for_session(db: Session, token: str) -> User | None:
     row = db.get(AuthSession, _token_hash(token))
     if not row or row.expires_at < utcnow():
         return None
-    return db.get(User, row.user_id)
+    return active(db.get(User, row.user_id))
 
 
 ACP_PREFIX = "acp_"
@@ -105,8 +160,27 @@ def user_for_acp_token(db: Session, token: str) -> User | None:
     row = db.query(AcpToken).filter_by(token_hash=_token_hash(token)).first()
     if not row:
         return None
-    row.last_used_at = utcnow()
-    return db.get(User, row.user_id)
+    user = active(db.get(User, row.user_id))
+    if user:
+        row.last_used_at = utcnow()
+    return user
+
+
+def seen(user: User) -> None:
+    """Stamp when the user was last active (shown to admins), at most every SEEN_EVERY. In a write of its own:
+    a request that only reads must not turn its transaction into a write (SQLite refuses one of two that try)."""
+    now = utcnow()
+    if user.last_seen_at is not None and now - user.last_seen_at < SEEN_EVERY:
+        return
+    try:
+        with session_scope() as db:
+            db.query(User).filter(User.id == user.id).update({User.last_seen_at: now}, synchronize_session=False)
+    except Exception:  # noqa: BLE001 - a missed stamp is retried by the next request
+        log.warning("could not record that user %s was active", user.id, exc_info=True)
+
+
+# What an account that must choose a new password (after an admin's reset) may still reach.
+PASSWORD_PATHS = {"/api/auth/me", "/api/auth/password"}
 
 
 def current_user(request: Request, db: Session = Depends(get_db, scope="function")) -> User:
@@ -121,4 +195,18 @@ def current_user(request: Request, db: Session = Depends(get_db, scope="function
     if not user:
         raise HTTPException(401, "Session expired")
     logs.annotate(user_id=user.id)
+    if user.must_change_password and request.url.path not in PASSWORD_PATHS:
+        raise HTTPException(403, "Choose a new password first")
+    seen(user)
     return user
+
+
+def require_role(role: Role) -> Callable[..., User]:
+    """Dependency for admin routes: the signed-in user, if their role is `role` or higher; 403 otherwise."""
+
+    def check(user: User = Depends(current_user)) -> User:
+        if rank(user.role) < rank(role):
+            raise HTTPException(403, "Only an owner can do this" if role == "owner" else "Only admins can do this")
+        return user
+
+    return check

@@ -617,6 +617,18 @@ def _on_stop(msg: dict[str, Any]) -> None:
         job.task.cancel()
 
 
+async def stop_user(user_id: int) -> None:
+    """Stop every run and background command of the user (a deactivated account), in every process."""
+    await bus.current().signal({"op": "stop_user", "user_id": user_id})
+
+
+def _on_stop_user(msg: dict[str, Any]) -> None:
+    for run in [r for r in RUNS.values() if r.user.id == msg["user_id"]]:
+        run.stop()
+    for job in [j for j in JOBS.values() if j.user.id == msg["user_id"]]:
+        job.task.cancel()
+
+
 def _on_steer(msg: dict[str, Any]) -> None:
     run = RUNS.get(msg["chat_id"])
     if run and not run.done:
@@ -765,6 +777,7 @@ async def run_to_completion(user: User, chat_id: int, text: str) -> tuple[str, b
 
 
 bus.handle("stop", _on_stop)
+bus.handle("stop_user", _on_stop_user)
 bus.handle("steer", _on_steer)
 bus.handle("lost", _on_lost)
 bus.handle("chat", _on_chat)

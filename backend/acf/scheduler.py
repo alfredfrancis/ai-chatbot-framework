@@ -160,12 +160,15 @@ def update(task: Task, fields: dict[str, Any]) -> Task:
 
 
 def _open_chat(task_id: int) -> tuple[User, int, str] | None:
-    """A new chat for a run of the task: (user, chat id, prompt), or None if the task is gone."""
+    """A new chat for a run of the task: (user, chat id, prompt), or None if the task is gone or its owner's
+    account is deactivated (its schedule moves on; a one-off task is used up)."""
     with session_scope() as db:
         task = db.get(Task, task_id)
         if task is None:
             return None
         user = db.get(User, task.user_id)
+        if user is None or user.disabled_at is not None:
+            return None
         stamp = datetime.now(ZoneInfo(task.timezone)).strftime("%d %b %H:%M")
         title = f"{task.name[:180]} · {stamp}"
         chat = Chat(
@@ -262,15 +265,17 @@ async def recover() -> None:
 
 
 def _claim_due(now: datetime) -> list[int]:
-    """Claim every due task: only the process whose update moves next_run_at on starts it."""
+    """Claim every due task: only the process whose update moves next_run_at on starts it. A deactivated
+    account's tasks are claimed (their schedule moves on) but not started."""
     started = []
     with session_scope() as db:
         due = (
-            db.query(Task.id, Task.next_run_at, Task.schedule, Task.timezone, Task.run_at)
+            db.query(Task.id, Task.next_run_at, Task.schedule, Task.timezone, Task.run_at, User.disabled_at)
+            .join(User, User.id == Task.user_id)
             .filter(Task.enabled.is_(True), Task.next_run_at.is_not(None), Task.next_run_at <= now)
             .all()
         )
-    for task_id, due_at, schedule, tz, run_at in due:
+    for task_id, due_at, schedule, tz, run_at, disabled_at in due:
         # one-off: it never runs again by itself
         after = {Task.next_run_at: None, Task.enabled: False} if run_at is not None else {}
         after = after or {Task.next_run_at: next_run(schedule, tz, now)}
@@ -280,7 +285,7 @@ def _claim_due(now: datetime) -> list[int]:
                 .filter(Task.id == task_id, Task.next_run_at == due_at)
                 .update(after, synchronize_session=False)
             )
-        if claimed:
+        if claimed and disabled_at is None:
             started.append(task_id)
     return started
 

@@ -17,7 +17,8 @@ backend/acf/
   config.py          ACF_* settings — always read as `config.settings` (tests reload it)
   db.py              SQLAlchemy models + session helpers (PostgreSQL in Docker, SQLite by default); migrate()
   migrations/        Alembic migrations, run at startup; `make migration m="…"` writes one from model changes
-  auth.py            email/password (scrypt), cookie sessions
+  auth.py            email/password (scrypt), cookie sessions, roles (member < admin < owner), require_role
+  admin.py           managing people: roles, the last-owner rule, deactivation, resets, deletion, the admin log
   llm.py             LangChain init_chat_model, friendly errors, token estimate
   agent/loop.py      Run: steering, stop, parallel tools, compaction, events, history repair
   agent/tools.py     read / write / edit / bash + output truncation

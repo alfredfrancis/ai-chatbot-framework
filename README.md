@@ -61,6 +61,9 @@ their own locked-down sandbox.
 - **Files and artifacts.** Attach files to a message; each chat lists the files it used and made; documents the agent writes open rendered beside the chat.
 - **Open protocol.** The chat speaks the [Agent Client Protocol](https://agentclientprotocol.com) over
   WebSocket, so editors and your own apps can talk to the agent too.
+- **People and roles.** Members, admins and owners. Admins manage people on one page: deactivate an
+  account (signed out and stopped at once), reset a password, sign someone out everywhere, and read the
+  admin log. Admins never see anyone's chats or files.
 - **Built to scale.** Stateless app processes behind Caddy, with PostgreSQL and Redis. Add or remove
   processes at any time.
 - **A calm interface.** Keyboard-first (⌘K, shortcuts), dark and light themes, works on a phone and
@@ -320,7 +323,7 @@ Each chat can switch model and effort from its message box.
 | `ACF_DB_URL` | SQLite in `ACF_DATA_DIR` | Database. The Docker stacks use PostgreSQL (`postgresql://user:pass@host/db`) |
 | `ACF_MIGRATE_ON_START` | `true` | Each app process brings the database schema up to date as it starts. `false`: run `acf-migrate` first (a Kubernetes Job, say), and a process that finds an older schema exits with an error naming it |
 | `ACF_DATA_DIR` | `./data` | Workspaces (and the SQLite file when no `ACF_DB_URL` is set) |
-| `ACF_ADMIN_EMAIL` / `ACF_ADMIN_PASSWORD` | – | Main account, created at startup; its password is reset to this value (and its sessions signed out) when it changes |
+| `ACF_ADMIN_EMAIL` / `ACF_ADMIN_PASSWORD` | – | Main account, created at startup as an active owner (reactivated and made owner again if it was changed); its password is reset to this value (and its sessions signed out) when it changes. Without it, the first account is the owner |
 | `ACF_ADMIN_NAME` | email name | Display name for the main account |
 | `ACF_ALLOW_SIGNUP` | `true`, `false` if `ACF_ADMIN_EMAIL` is set | Open sign-ups. When `false`, the first account can still be created on an empty server |
 | `ACF_COOKIE_SECURE` | `false` | `true` behind HTTPS |

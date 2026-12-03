@@ -86,7 +86,8 @@ def test_a_database_from_before_migrations_is_adopted_and_upgraded(tmp_path):
         assert conn.execute(sa.text("SELECT title, parent_id FROM chats")).all() == [("Old chat", None)]
         assert conn.execute(sa.text("SELECT content FROM messages")).all() == [("hello",)]
         assert conn.execute(sa.text("SELECT model FROM tasks")).all() == [("",)]  # the user's default model
-        assert MigrationContext.configure(conn).get_current_revision() == "0006"
+        assert conn.execute(sa.text("SELECT org_id, role, disabled_at FROM users")).all() == [(1, "member", None)]
+        assert MigrationContext.configure(conn).get_current_revision() == _head()
     db.migrate(engine)  # running again changes nothing
     engine.dispose()
 
@@ -125,6 +126,45 @@ def test_a_users_key_and_address_move_to_their_provider(tmp_path):
         command.downgrade(cfg, "0004")
         back = conn.execute(sa.text("SELECT llm_base_url, llm_api_key FROM users WHERE id = 1")).one()
         assert back[0] == "http://ollama:11434/v1" and secrets_box.decrypt(back[1]) == "sk-old"
+    engine.dispose()
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
+def test_0007_adds_the_organization_and_roles_and_keeps_every_row(dialect, tmp_path, request):
+    """Expand only: existing accounts join the one organization as members; with foreign keys on, nothing that
+    references a user is lost (SQLite must not copy the users table); the previous release's inserts still work."""
+    if dialect == "sqlite":
+        engine = sa.create_engine(f"sqlite:///{tmp_path / 'roles.db'}")
+        sa.event.listen(engine, "connect", lambda c, _: c.execute("PRAGMA foreign_keys=ON"))
+    else:
+        engine = sa.create_engine(request.getfixturevalue("empty_postgres"))
+    cfg = _config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0006")
+        insert_user = sa.text(
+            "INSERT INTO users (email, name, password_hash, created_at, llm_provider, llm_model, llm_effort, "
+            "llm_connections, llm_models, mcp_config) VALUES (:e, '', 'x', '2026-01-01', '', '', '', '{}', '{}', '')"
+        )
+        conn.execute(insert_user, {"e": "old@b.c"})
+        uid = conn.execute(sa.text("SELECT id FROM users")).scalar_one()
+        conn.execute(
+            sa.text(
+                "INSERT INTO chats (user_id, title, created_at, updated_at, model, effort) "
+                "VALUES (:u, 'kept', '2026-01-01', '2026-01-01', '', '')"
+            ),
+            {"u": uid},
+        )
+        command.upgrade(cfg, "0007")
+        assert conn.execute(sa.text("SELECT id, name, timezone FROM organizations")).all() == [(1, "", "UTC")]
+        users = conn.execute(sa.text("SELECT org_id, role, disabled_at, must_change_password FROM users")).all()
+        assert [tuple(u) for u in users] == [(1, "member", None, False)]
+        assert conn.execute(sa.text("SELECT title FROM chats")).all() == [("kept",)]
+        conn.execute(insert_user, {"e": "previous-release@b.c"})  # an insert naming none of the new columns
+        role = conn.execute(sa.text("SELECT role FROM users WHERE email = 'previous-release@b.c'")).scalar()
+        assert role == "member"
+        command.downgrade(cfg, "0006")
+        assert conn.execute(sa.text("SELECT title FROM chats")).all() == [("kept",)]
     engine.dispose()
 
 

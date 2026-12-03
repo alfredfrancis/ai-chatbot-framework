@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { acp } from "./acp";
-import { api, ApiError, type AppSummary, type ChatSummary, type Project, type User } from "./api";
+import { api, ApiError, atLeast, type AppSummary, type ChatSummary, type Project, type User } from "./api";
 import {
-  IconApp, IconChat, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
+  IconApp, IconChat, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPeople, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
 } from "./components/icons";
 import AppPage from "./pages/AppView";
 import AppsPage, { CREATE_APP_PROMPT } from "./pages/Apps";
-import AuthPage from "./pages/Auth";
+import { AdminLogPage, PeoplePage } from "./pages/Admin";
+import AuthPage, { ChangePasswordPage } from "./pages/Auth";
 import ChatPage from "./pages/Chat";
 import ConnectionsPage from "./pages/Connections";
 import FilesPage from "./pages/Files";
@@ -35,6 +36,8 @@ const GO = [
   { key: "k", to: "/connections", label: "Connections", icon: <IconPlug /> },
   { key: ",", to: "/settings", label: "Settings", icon: <IconGear /> },
 ];
+/** Admins and owners also go to the admin area (G then A). */
+const ADMIN_GO = { key: "a", to: "/admin", label: "Admin", icon: <IconPeople /> };
 
 /** Top bar: breadcrumb on the left, actions on the right, menu button on phones.
  *  `phoneOnly` pages carry their title in a PageHeader instead, so the bar only shows on phones (for the menu button). */
@@ -125,6 +128,8 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [cmdOpen, setCmdOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const admin = atLeast(user.role, "admin");
+  const go = useMemo(() => (admin ? [...GO, ADMIN_GO] : GO), [admin]);
 
   const refresh = useCallback(() => {
     api.get<ChatSummary[]>("/chats").then(setChats).catch(() => {});
@@ -152,7 +157,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       const k = e.key.toLowerCase();
       if (pendingG && Date.now() - pendingG < 1200) {
         pendingG = 0;
-        const dest = GO.find((g) => g.key === k);
+        const dest = go.find((g) => g.key === k);
         if (dest) { e.preventDefault(); navigate(dest.to); }
         return;
       }
@@ -161,7 +166,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cmdOpen, navigate]);
+  }, [cmdOpen, navigate, go]);
 
   // Signing back in starts at home, wherever the person signed out from.
   const signOut = async () => { await api.post("/auth/logout").catch(() => {}); acp.close(); navigate("/", { replace: true }); onSignOut(); };
@@ -172,7 +177,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     { id: "new-task", group: "Actions", label: "New task", icon: <IconClock />, run: () => navigate("/tasks?new=1") },
     { id: "upload-skill", group: "Actions", label: "Upload a skill", icon: <IconSpark />, run: () => navigate("/skills") },
     { id: "sign-out", group: "Actions", label: "Sign out", icon: <IconLogout />, run: signOut },
-    ...GO.map((g) => ({ id: `go-${g.key}`, group: "Go to", label: g.label, icon: g.icon, keys: ["G", g.key.toUpperCase()], run: () => navigate(g.to) })),
+    ...go.map((g) => ({ id: `go-${g.key}`, group: "Go to", label: g.label, icon: g.icon, keys: ["G", g.key.toUpperCase()], run: () => navigate(g.to) })),
     { id: "create-app", group: "Actions", label: "Create an app", icon: <IconApp />, run: () => navigate("/", { state: { draft: CREATE_APP_PROMPT } }) },
     { id: "all-apps", group: "Your apps", label: "See all apps", icon: <IconApp />, run: () => navigate("/apps") },
     ...apps.map((a) => ({ id: `app-${a.id}`, group: "Your apps", label: a.title, icon: <IconApp />, run: () => navigate(`/apps/${a.id}`) })),
@@ -204,6 +209,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           {nav("/skills", "Skills", <IconSpark />, counts.skills)}
           {nav("/tasks", "Tasks", <IconClock />, counts.tasks)}
           {nav("/connections", "Connections", <IconPlug />, counts.connections)}
+          {admin && nav("/admin", "Admin", <IconPeople />, 0)}
           {apps.length > 0 && (
             <div className="apps-nav" role="group" aria-labelledby="apps-nav-label">
               <div className="section-label" id="apps-nav-label">Your apps</div>
@@ -265,6 +271,7 @@ export default function App() {
   useEffect(load, [load]);
   if (user === undefined) return null;
   if (user === "offline") return <Offline onRetry={() => { setUser(undefined); load(); }} />;
+  if (user?.must_change_password) return <ChangePasswordPage user={user} onDone={setUser} onSignOut={() => setUser(null)} />;
   return (
     <BrowserRouter>
       <Routes>
@@ -285,6 +292,9 @@ export default function App() {
               <Route path="/tasks" element={<TasksPage />} />
               <Route path="/connections" element={<ConnectionsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/admin" element={<Navigate to="/admin/people" replace />} />
+              <Route path="/admin/people" element={<PeoplePage />} />
+              <Route path="/admin/log" element={<AdminLogPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </>

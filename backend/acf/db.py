@@ -21,6 +21,7 @@ from sqlalchemy import (
     Text,
     create_engine,
     event,
+    false,
     inspect,
     text,
 )
@@ -53,6 +54,21 @@ class Base(DeclarativeBase):
     type_annotation_map = {dict[str, Any]: JSON, list[Any]: JSON}
 
 
+ORG_ID = 1  # one company per install: the organizations table has this one row (made by migration 0007)
+
+
+class Organization(Base):
+    """The company this install serves: the root of tenancy. `settings` is extended by later features
+    (allowed sign-up domains, budgets); secrets go in EncryptedText columns, never in it."""
+
+    __tablename__ = "organizations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")  # IANA name
+    settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -60,6 +76,13 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(200), default="")
     password_hash: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Nullable so the previous release, which doesn't set it, keeps working in a rolling deploy: null is the one org.
+    org_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, default=ORG_ID)
+    role: Mapped[str] = mapped_column(String(16), default="member", server_default="member")  # acf.auth.ROLES
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # deactivated by an admin
+    # Set by an admin's password reset: the next sign-in must choose a new password before anything else.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # stamped at most every few minutes
     # Per-user model settings (see acf.models); empty values fall back to server defaults.
     # The default model: provider + model id (empty model = the server's default model).
     llm_provider: Mapped[str] = mapped_column(String(64), default="")
@@ -196,6 +219,22 @@ class Task(Base):
     # The model ("provider:model") its runs use; "" = the user's default. E.g. a small local model for background jobs.
     model: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AdminEvent(Base):
+    """The admin log: one row per change an admin (or the server, actor_id null) made to an account.
+    `details` holds the emails as they were, so the row still reads after an account is deleted."""
+
+    __tablename__ = "admin_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    action: Mapped[str] = mapped_column(String(40))  # acf.admin.Action
+    target_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
 class OAuthToken(Base):

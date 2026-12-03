@@ -49,11 +49,11 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from acf import config, logs, models, projects, skills, telemetry, workspace
+from acf import bus, config, logs, models, projects, skills, telemetry, workspace
 from acf.agent import loop as agent
 from acf.agent import usage as context_usage
 from acf.agent.tools import tool_kind, tool_title
-from acf.auth import COOKIE, user_for_acp_token, user_for_session
+from acf.auth import COOKIE, seen, user_for_acp_token, user_for_session
 from acf.bus import Feed
 from acf.db import Chat, Message, Project, User, session_scope, utcnow
 
@@ -237,6 +237,22 @@ class Connection:
             else:
                 await self.notify("session/update", {"sessionId": sid, "update": u})
 
+    async def close(self, reason: str) -> None:
+        """End the connection from this side (the account was signed out or deactivated)."""
+        self._stop_listening()
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+            async with self._lock:
+                await self.ws.close(code=1008, reason=reason)
+
+    def _stop_listening(self) -> None:
+        # The agent keeps working when a connection ends; only this connection's listeners stop.
+        for unwatch in self._chats.values():
+            unwatch()
+        self._chats.clear()
+        for task in list(self._tasks):
+            if task is not asyncio.current_task():
+                task.cancel()
+
     def _spawn(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
@@ -271,15 +287,16 @@ class Connection:
         except WebSocketDisconnect:
             pass
         finally:
-            # The agent keeps working when a client goes away; only this connection's listeners stop.
-            for unwatch in self._chats.values():
-                unwatch()
-            for task in list(self._tasks):
-                task.cancel()
+            self._stop_listening()
 
     async def _request(self, msg: dict[str, Any]) -> None:
         mid, method = msg["id"], msg["method"]
         try:
+            if not _allowed(self.user_id):  # deactivated meanwhile (the sign_out signal closes it too)
+                error = {"code": INVALID_REQUEST, "message": SIGNED_OUT}
+                await self._send_quietly({"jsonrpc": "2.0", "id": mid, "error": error})
+                await self.close(SIGNED_OUT)
+                return
             handler = METHODS.get(method)
             if handler is None:
                 raise RpcError(METHOD_NOT_FOUND, f"Method not found: {method}")
@@ -611,6 +628,29 @@ def _same_origin(ws: WebSocket) -> bool:
     return urlparse(origin).netloc == ws.headers.get("host", "") or origin.rstrip("/") == config.settings.public_url
 
 
+SIGNED_OUT = "Signed out"
+_open: dict[int, set[Connection]] = {}  # this process's connections, by user
+
+
+def _allowed(user_id: int) -> bool:
+    with session_scope() as db:
+        user = db.get(User, user_id)
+        return user is not None and user.disabled_at is None and not user.must_change_password
+
+
+async def sign_out(user_id: int) -> None:
+    """Close the user's open connections, in every process (signed out everywhere, or deactivated)."""
+    await bus.current().signal({"op": "sign_out", "user_id": user_id})
+
+
+def _on_sign_out(msg: dict[str, Any]) -> None:
+    for conn in list(_open.get(msg["user_id"], ())):
+        asyncio.create_task(conn.close(SIGNED_OUT))
+
+
+bus.handle("sign_out", _on_sign_out)
+
+
 def authenticate_ws(ws: WebSocket) -> int | None:
     """User id for a bearer ACP token, or for the web app's session cookie on a same-origin request."""
     auth = ws.headers.get("authorization", "")
@@ -622,7 +662,10 @@ def authenticate_ws(ws: WebSocket) -> int | None:
             user = user_for_session(db, ws.cookies[COOKIE])
         else:
             user = None
-        return user.id if user else None
+        if user is None or user.must_change_password:  # a reset password is changed first, in the web app
+            return None
+        seen(user)
+        return user.id
 
 
 @router.websocket("/api/acp")
@@ -632,5 +675,12 @@ async def acp_endpoint(ws: WebSocket) -> None:
         await ws.close(code=1008, reason="Not signed in")  # before accept: the handshake gets HTTP 403
         return
     await ws.accept()
-    with telemetry.acp_connection():
-        await Connection(ws, user_id).serve()
+    conn = Connection(ws, user_id)
+    _open.setdefault(user_id, set()).add(conn)
+    try:
+        with telemetry.acp_connection():
+            await conn.serve()
+    finally:
+        _open[user_id].discard(conn)
+        if not _open[user_id]:
+            del _open[user_id]
