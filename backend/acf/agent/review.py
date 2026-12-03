@@ -72,13 +72,20 @@ TOOLS: dict[str, Tool] = {t.name: _restricted(t) for t in BUILTIN_TOOLS if t.nam
 
 
 def _files(user_id: int) -> dict[str, bytes]:
-    """memory.md and every file under skills/ (not archived ones), by path."""
+    """memory.md and every file under skills/ (not archived ones), by path. A path that leads outside the
+    workspace (a link to another user's file on the data volume) is left out: never read, never undone."""
     root = workspace.workspace_dir(user_id)
+    found = [root / workspace.MEMORY_FILE]
+    if workspace.inside(user_id, "skills") is not None:
+        found += (root / "skills").rglob("*")  # "**" does not follow links to folders
     out = {}
-    for p in [root / workspace.MEMORY_FILE, *(root / "skills").rglob("*")]:
+    for p in found:
         rel = p.relative_to(root).as_posix()
-        if p.is_file() and not rel.startswith("skills/."):
-            out[rel] = p.read_bytes()
+        if rel.startswith("skills/."):
+            continue
+        path = workspace.inside(user_id, rel)
+        if path is not None and path.is_file():
+            out[rel] = path.read_bytes()
     return out
 
 

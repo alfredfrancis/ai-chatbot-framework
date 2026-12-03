@@ -131,10 +131,26 @@ def _project(p: Project) -> str:
     )
 
 
+LINKED_OUT = (
+    "(Not loaded: {name} is a link to a file outside the workspace. Tell the user and offer to replace it with "
+    "a plain file.)"
+)
+
+
+def _read(user_id: int, name: str) -> str | None:
+    """A file the prompt loads, or None when it (or a link on the way) leads outside the workspace."""
+    try:
+        return workspace.read_file(user_id, name).strip()
+    except ValueError:
+        return None
+
+
 def _memory(user_id: int) -> tuple[str, str]:
     """memory.md as it goes into the prompt, and its usage line."""
     limit = config.settings.memory_limit
-    mem = workspace.read_file(user_id, workspace.MEMORY_FILE).strip()
+    mem = _read(user_id, workspace.MEMORY_FILE)
+    if mem is None:
+        return LINKED_OUT.format(name=workspace.MEMORY_FILE), f"0 of {limit} characters (0%)"
     used = f"{len(mem)} of {limit} characters ({round(100 * len(mem) / limit) if limit else 0}%)"
     found = scan.findings(mem)
     if found:
@@ -157,7 +173,9 @@ def sections(
 ) -> list[tuple[str, str]]:
     """The system prompt in order, as (part, text): instructions, context, skills, apps, project, the personal
     app this chat controls (id, title), memory, date."""
-    ctx = workspace.read_file(user_id, workspace.CONTEXT_FILE).strip()
+    ctx = _read(user_id, workspace.CONTEXT_FILE)
+    if ctx is None:
+        ctx = LINKED_OUT.format(name=workspace.CONTEXT_FILE)
     mem, used = _memory(user_id)
     skill_lines = "\n".join(f"- {s.name}: {s.description} ({s.path})" for s in skills.list_skills(user_id))
     app_lines = "\n".join(f"{server}: {', '.join(tools)}" for server, tools in apps.items())

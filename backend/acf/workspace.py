@@ -7,6 +7,7 @@ Two Markdown files steer the agent:
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
@@ -16,6 +17,7 @@ CONTEXT_FILE = "context.md"
 MEMORY_FILE = "memory.md"
 MANAGED_FILES = (CONTEXT_FILE, MEMORY_FILE)
 MAX_FILE_BYTES = 5_000_000
+log = logging.getLogger("acf.workspace")
 
 # A workspace file attached to a prompt (an ACP resource_link to file:///workspace/…) is one line of the
 # user message; the agent opens it with read, and session/load turns it back into the resource_link.
@@ -74,6 +76,16 @@ def resolve(user_id: int, rel: str) -> Path:
     if target != root and root not in target.parents:
         raise ValueError(f"Path is outside the workspace: {rel}")
     return target
+
+
+def inside(user_id: int, rel: str) -> Path | None:
+    """resolve() for a path the app reads or writes on its own (memory, skills, the review): None, and a log
+    line, when the path or a link on the way (the agent can make links in its sandbox) leads outside."""
+    try:
+        return resolve(user_id, rel)
+    except ValueError:
+        log.warning("user %s: %s leads outside the workspace; left out", user_id, rel)
+        return None
 
 
 def relative(user_id: int, rel: str) -> str:
