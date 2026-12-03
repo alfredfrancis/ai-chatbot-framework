@@ -215,7 +215,7 @@ async def _review(user: User, chat_id: int, users: int, system: str) -> None:
         sys = SystemMessage(content=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}])
         messages: list[BaseMessage] = [sys, *await loop.load_history(chat_id), HumanMessage(REVIEW_PROMPT)]
         for _ in range(MAX_STEPS):
-            with traced(cfg, "review") as done:
+            async with traced(cfg, "review", messages) as done:
                 ai = done(await model.ainvoke(messages))
             messages.append(ai)
             if not ai.tool_calls:

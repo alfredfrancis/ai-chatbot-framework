@@ -11,11 +11,13 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Connection,
     DateTime,
     Engine,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -257,6 +259,45 @@ class OAuthToken(Base):
 
     def put(self, attr: str, value: dict[str, Any]) -> None:
         setattr(self, attr, json.dumps(value))
+
+
+class UsageEvent(Base):
+    """The spending ledger: one row per model call (see acf.usage). Rows outlive the user, chat and task they
+    name, so those ids carry no foreign key. The four token counts are disjoint: input_tokens is the input
+    that was neither read from nor written to the provider's cache."""
+
+    __tablename__ = "usage_events"
+    __table_args__ = (Index("ix_usage_events_user_id_at", "user_id", "at"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    user_id: Mapped[int] = mapped_column(Integer)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    source: Mapped[str] = mapped_column(String(20))  # chat | subagent | task | review | title | compaction
+    chat_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(300))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_micros: Mapped[int] = mapped_column(BigInteger, default=0)  # millionths of a dollar
+    estimated: Mapped[bool] = mapped_column(Boolean, default=False)  # the provider reported no usage
+    billed: Mapped[bool] = mapped_column(Boolean, default=True)  # False: the user's own key paid
+
+
+class ModelPrice(Base):
+    """An admin's price for a model, in micro-dollars per million tokens; it replaces the default in
+    acf.models.PRICES (see acf.prices)."""
+
+    __tablename__ = "model_prices"
+    model: Mapped[str] = mapped_column(String(300), primary_key=True)  # "provider:model"
+    input_micros: Mapped[int] = mapped_column(BigInteger)
+    output_micros: Mapped[int] = mapped_column(BigInteger)
+    cache_read_micros: Mapped[int] = mapped_column(BigInteger)
+    cache_write_micros: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)  # a user id
 
 
 _engine = None

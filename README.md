@@ -366,6 +366,11 @@ token window the context meter and compaction use (left out: the model's own); u
 `max_context_window`. Only models of providers in `ACF_LLM_PROVIDERS` are offered. In a user's list, models
 whose provider has a key (theirs, or the server's for the server's own provider) start out on.
 
+Every model call is recorded with its tokens and cost (the `usage_events` table). The built-in models are
+priced at their providers' list prices (`PRICES` in `backend/acf/models.py`, with the date they were taken);
+an admin's price in `model_prices` replaces one, and a model with no price costs 0. Calls made with a user's
+own key are recorded but not billed. `GET /api/usage/me` returns the signed-in user's spend this month.
+
 Other LangChain providers need their package installed (`pip install langchain-ollama`, …).
 
 **A local model for background jobs.** `docker-compose.withllm.yml` adds llama.cpp's `llama-server` with

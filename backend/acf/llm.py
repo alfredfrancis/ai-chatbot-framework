@@ -7,17 +7,19 @@ OpenAI-compatible server (Ollama, OpenRouter, vLLM, LiteLLM).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any
 
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from opentelemetry.trace import SpanKind
 
-from acf import config, models, telemetry
+from acf import config, models, telemetry, usage
+from acf.prices import Tokens
 
 # What "fast" means for a sub-agent, per provider (ACF_SUBAGENT_FAST_MODEL overrides it).
 FAST_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-4.1-mini"}
@@ -39,6 +41,11 @@ class LLMConfig:
     base_url: str
     effort: str = ""  # "" = the provider's own default
     context_window: int = 0  # the token window for the context meter and compaction (0 = the model's own)
+    # Whom the calls are for, in the spending ledger (acf.usage): the user, and the chat or task they run in.
+    user_id: int | None = None
+    chat_id: int | None = None
+    task_id: int | None = None
+    billed: bool = True  # the server's key pays; False when the user's own key does
 
     @property
     def key(self) -> str:
@@ -59,7 +66,8 @@ class LLMConfig:
         provider, model_id = models.split(key)
         conn = models.connections(user).get(provider, {})
         own_key, own_url = conn.get("api_key", ""), conn.get("base_url", "")
-        if models.uses_server_key(provider, own_url):  # empty server key: the provider library's own credentials
+        server_address = models.uses_server_key(provider, own_url)
+        if server_address:  # empty server key: the provider library's own credentials
             api_key, base_url = own_key or s.llm_api_key, s.llm_base_url
         else:
             api_key, base_url = own_key or NO_KEY, own_url
@@ -70,20 +78,24 @@ class LLMConfig:
             base_url=base_url,
             effort=models.resolve_effort(key, effort or user.llm_effort or ""),
             context_window=models.window_for(user, key),
+            user_id=user.id,
+            billed=server_address and not own_key,
         )
 
     @classmethod
     def for_chat(cls, user: Any, chat_id: int | None) -> LLMConfig:
-        """Settings for a chat: its own model and effort, else the user's."""
+        """Settings for a chat: its own model and effort, else the user's. Its calls count for the chat, and
+        for its task when it is a run of one."""
         from acf.db import Chat, session_scope
 
         model = effort = ""
+        task_id = None
         if chat_id is not None:
             with session_scope() as db:
                 chat = db.get(Chat, chat_id)
                 if chat is not None:
-                    model, effort = chat.model, chat.effort
-        return cls.for_user(user, model, effort)
+                    model, effort, task_id = chat.model, chat.effort, chat.task_id
+        return replace(cls.for_user(user, model, effort), chat_id=chat_id, task_id=task_id)
 
     def with_model(self, choice: str) -> LLMConfig:
         """These settings for a sub-agent: "inherit" (or nothing) keeps the model, "fast" is the provider's
@@ -122,6 +134,7 @@ def make_model(cfg: LLMConfig) -> BaseChatModel:
             kwargs["output_config"] = {"effort": cfg.effort}
     elif cfg.provider == "openai":
         kwargs["timeout"] = 600
+        kwargs["stream_usage"] = True  # token counts at the end of a stream (LangChain asks only api.openai.com)
         if cfg.effort:
             kwargs["reasoning_effort"] = cfg.effort
     try:
@@ -132,23 +145,56 @@ def make_model(cfg: LLMConfig) -> BaseChatModel:
         raise LLMError(f"Could not set up the model: {e}") from e
 
 
-@contextlib.contextmanager
-def traced(cfg: LLMConfig, purpose: str) -> Iterator[Callable[[AIMessage], AIMessage]]:
-    """An `acf.llm` span around one model call. Pass the answer through the function it gives to record its
-    token counts: `with traced(cfg, "title") as done: ai = done(await model.ainvoke(messages))`."""
+class ModelCall:
+    """One model call inside `traced`. Pass its answer through it (`done(ai)`); a stream passes each chunk
+    to `add`, so a call stopped midway still has what came so far."""
+
+    def __init__(self) -> None:
+        self.answer: AIMessage | None = None
+        self.partial: AIMessageChunk | None = None
+
+    def __call__(self, ai: AIMessage) -> AIMessage:
+        self.answer = ai
+        return ai
+
+    def add(self, chunk: AIMessageChunk) -> AIMessageChunk:
+        self.partial = chunk if self.partial is None else self.partial + chunk
+        return self.partial
+
+
+@contextlib.asynccontextmanager
+async def traced(cfg: LLMConfig, purpose: usage.Purpose, messages: list[BaseMessage]) -> AsyncIterator[ModelCall]:
+    """An `acf.llm` span around one model call, and its row in the spending ledger (acf.usage):
+    `async with traced(cfg, "title", messages) as done: ai = done(await model.ainvoke(messages))`.
+
+    The row is written when the call ends: answered, cancelled (stopped, or restarted by steering), or failed
+    after the answer began. Tokens the provider didn't report are estimated from `messages` and what came
+    back. A call that failed before any answer (the provider refused it) records nothing."""
     attrs = {
         "gen_ai.operation.name": "chat",
         "gen_ai.provider.name": cfg.provider,
         "gen_ai.request.model": cfg.model,
         "acf.llm.purpose": purpose,
     }
+    call = ModelCall()
+    cancelled = False
     with telemetry.span("acf.llm", attrs, kind=SpanKind.CLIENT) as span:
-
-        def done(ai: AIMessage) -> AIMessage:
-            telemetry.llm_usage(span, cfg.provider, ai.usage_metadata)
-            return ai
-
-        yield done
+        try:
+            yield call
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        finally:
+            got = call.answer if call.answer is not None else call.partial
+            if got is not None or cancelled:
+                meta = got.usage_metadata if got is not None else None
+                telemetry.llm_usage(span, cfg.provider, meta)
+                tokens = usage.reported(meta)
+                estimated = tokens is None
+                if tokens is None:
+                    out = estimate_tokens(got.content) + estimate_tokens(got.tool_calls or "") if got else 0
+                    tokens = Tokens(input=_estimate_input(messages), output=out)
+                await usage.record(cfg, purpose, tokens, estimated)
 
 
 def friendly_error(e: BaseException) -> str:
@@ -190,3 +236,7 @@ def calls_of(ai: AIMessage) -> list[dict[str, Any]]:
 def estimate_tokens(obj: Any) -> int:
     """Cheap token estimate (~4 characters per token)."""
     return len(str(obj)) // 4
+
+
+def _estimate_input(messages: list[BaseMessage]) -> int:
+    return sum(estimate_tokens(m.content) + estimate_tokens(getattr(m, "tool_calls", None) or "") for m in messages)

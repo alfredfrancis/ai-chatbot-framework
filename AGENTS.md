@@ -19,7 +19,9 @@ backend/acf/
   migrations/        Alembic migrations, run at startup; `make migration m="…"` writes one from model changes
   auth.py            email/password (scrypt), cookie sessions, roles (member < admin < owner), require_role
   admin.py           managing people: roles, the last-owner rule, deactivation, resets, deletion, the admin log
-  llm.py             LangChain init_chat_model, friendly errors, token estimate
+  llm.py             LangChain init_chat_model, friendly errors, token estimate; `traced` wraps every model call
+  usage.py           spending ledger: one usage_events row per model call (from `traced`); month spend
+  prices.py          model prices (admin overrides in model_prices, defaults next to the models list), cost in micro-dollars
   agent/loop.py      Run: steering, stop, parallel tools, compaction, events, history repair
   agent/tools.py     read / write / edit / bash + output truncation
   agent/subagents.py the `agent` tool: sub-agents with a fresh context and their own model, run in parallel

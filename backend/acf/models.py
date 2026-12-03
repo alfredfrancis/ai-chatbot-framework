@@ -97,6 +97,33 @@ BUILTIN = [
 DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "gpt-4.1-mini"}
 
 
+@dataclass(frozen=True)
+class Price:
+    """What a model costs, in micro-dollars (millionths of a dollar) per million tokens."""
+
+    input: int
+    output: int
+    cache_read: int
+    cache_write: int
+
+
+# Providers' list prices (input, output, cache read, cache write), so $4 per million tokens is 4_000_000.
+# Prices change: check these. An admin's price in the model_prices table replaces one here (acf.prices).
+PRICES = {
+    # Anthropic, from platform.claude.com/docs/en/about-claude/pricing as of 2026-11-03. Cache writes are the
+    # 5-minute TTL (1.25x input), the one ACF uses. Haiku 5.5 costs more for prompts over 100K tokens.
+    "anthropic:claude-opus-5-5": Price(4_000_000, 20_000_000, 200_000, 5_000_000),
+    "anthropic:claude-sonnet-5-5": Price(2_000_000, 10_000_000, 100_000, 2_500_000),
+    "anthropic:claude-haiku-5-5": Price(100_000, 500_000, 10_000, 125_000),
+    "anthropic:claude-fable-5-2": Price(8_000_000, 40_000_000, 200_000, 10_000_000),
+    # OpenAI, from openai.com/api/pricing as of 2025-08 (the newest list known when this was written). OpenAI
+    # caches by itself and charges no premium to write the cache, so a cache write costs plain input.
+    "openai:gpt-5": Price(1_250_000, 10_000_000, 125_000, 1_250_000),
+    "openai:gpt-5-mini": Price(250_000, 2_000_000, 25_000, 250_000),
+    "openai:gpt-4.1-mini": Price(400_000, 1_600_000, 100_000, 400_000),
+}
+
+
 def split(key: str) -> tuple[str, str]:
     """ "provider:model" -> (provider, model); a key without a provider is a model of the server's provider."""
     provider, sep, model = key.partition(":")

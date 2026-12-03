@@ -27,6 +27,7 @@ from acf import (
     projects,
     scheduler,
     skills,
+    usage,
     workspace,
 )
 from acf import db as database
@@ -744,6 +745,13 @@ def model_options(
     if model not in {o["value"] for o in picker["options"]}:
         model = ""
     return {"configOptions": models.config_options(user, model, effort)}
+
+
+@router.get("/usage/me")
+def my_usage(user: User = Depends(current_user)) -> dict:
+    """What the user's model calls cost this month, in micro-dollars: in all, by source and by model. Calls paid
+    with the user's own key don't count."""
+    return usage.month_breakdown(user.id, database.utcnow())
 
 
 def _acp_token_dict(row: AcpToken | None) -> dict | None:

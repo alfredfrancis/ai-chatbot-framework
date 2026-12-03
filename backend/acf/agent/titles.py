@@ -82,7 +82,7 @@ async def _name(user: User, chat_id: int, first: str, reply: str) -> None:
             SystemMessage("You name chats."),
             HumanMessage(f"{PROMPT}\n\nUser:\n{first[:EXCERPT]}\n\nAssistant:\n{reply[:EXCERPT]}"),
         ]
-        with traced(cfg, "title") as done:
+        async with traced(cfg, "title", messages) as done:
             title = clean(_text_of(done(await model.ainvoke(messages))))
     except asyncio.CancelledError:
         raise

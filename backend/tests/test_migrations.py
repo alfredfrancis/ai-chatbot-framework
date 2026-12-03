@@ -87,6 +87,7 @@ def test_a_database_from_before_migrations_is_adopted_and_upgraded(tmp_path):
         assert conn.execute(sa.text("SELECT content FROM messages")).all() == [("hello",)]
         assert conn.execute(sa.text("SELECT model FROM tasks")).all() == [("",)]  # the user's default model
         assert conn.execute(sa.text("SELECT org_id, role, disabled_at FROM users")).all() == [(1, "member", None)]
+        assert {"usage_events", "model_prices"} <= set(sa.inspect(conn).get_table_names())
         assert MigrationContext.configure(conn).get_current_revision() == _head()
     db.migrate(engine)  # running again changes nothing
     engine.dispose()

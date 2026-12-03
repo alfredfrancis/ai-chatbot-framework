@@ -207,8 +207,9 @@ async def _work(
     text = ""
     for _ in range(config.settings.max_agent_steps):
         try:
-            with traced(cfg, "subagent") as done:
-                ai = done(await model.ainvoke([head, *history]))
+            messages = [head, *history]
+            async with traced(cfg, "subagent", messages) as done:
+                ai = done(await model.ainvoke(messages))
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 - a provider error ends this sub-agent, not the run

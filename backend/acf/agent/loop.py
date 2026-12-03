@@ -333,8 +333,9 @@ class Run:
         if keep_from is None or keep_from < 2:
             return history  # nothing worth summarising
         older = [_strip_thinking(m) if isinstance(m, AIMessage) else m for m in history[:keep_from]]
-        with traced(cfg, "compact") as done:
-            reply = done(await model.ainvoke([SystemMessage(system), *older, HumanMessage(SUMMARY_PROMPT)]))
+        messages = [SystemMessage(system), *older, HumanMessage(SUMMARY_PROMPT)]
+        async with traced(cfg, "compact", messages) as done:
+            reply = done(await model.ainvoke(messages))
         with session_scope() as db:
             ids = [
                 m.id
@@ -479,9 +480,9 @@ class Run:
 
     async def _stream(self, model, cfg: LLMConfig, messages: list[BaseMessage], stream: _Stream) -> AIMessage:
         acc = None
-        with traced(cfg, "turn") as done:
+        async with traced(cfg, "turn", messages) as done:
             async for chunk in model.astream(messages):
-                acc = chunk if acc is None else acc + chunk
+                acc = done.add(chunk)
                 for kind, text in _deltas(chunk):
                     if kind == "text":
                         stream.text += text
