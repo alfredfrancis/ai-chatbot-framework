@@ -2,8 +2,9 @@
 
 Roles rank member < admin < owner. Admins manage members; owners manage everyone, and only owners grant or
 remove the admin and owner roles. There is always at least one active owner: demoting, deactivating or
-deleting the last one is refused. Each change takes the organization row's lock first, so two owners demoting
-each other at once can't leave none.
+deleting the last one is refused. Each change runs with change(): in its own transaction, which takes the
+organization row's write lock before it reads anything, so two owners demoting each other at once can't leave none.
+change() blocks while it waits for that lock, so routes run it in a worker thread, never on the event loop.
 
 Admins see metadata only (names, emails, roles, status, when someone was last active), never chats or files.
 """
@@ -11,21 +12,23 @@ Admins see metadata only (names, emails, roles, status, when someone was last ac
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import csv
 import io
 import logging
+import os
 import secrets
 import shutil
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from acf import workspace
 from acf.auth import Role, hash_password, rank, sign_out_everywhere
-from acf.db import ORG_ID, AcpToken, AdminEvent, Organization, User, utcnow
+from acf.db import ORG_ID, AcpToken, AdminEvent, Organization, User, session_scope, utcnow
 
 log = logging.getLogger("acf.admin")
 
@@ -73,9 +76,36 @@ def search(db: Session, q: str, offset: int, limit: int) -> dict[str, Any]:
 # ------------------------------------------------------------------ rules
 
 
-def _lock(db: Session) -> None:
-    """Take turns on role and status changes (PostgreSQL row lock; SQLite has one writer anyway)."""
-    db.query(Organization).filter(Organization.id == ORG_ID).with_for_update().one_or_none()
+LOCK_TIMEOUT_S = 5
+
+
+def lock(db: Session) -> None:
+    """Take turns on changes to who is an owner: a write to the organization row, held until the transaction
+    ends. A write, not SELECT FOR UPDATE, because that is a no-op on SQLite. Call it before reading anything the
+    change depends on. It blocks while another change holds it: never call it on the event loop."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT_S}s'"))  # a stuck holder fails us, not hangs us
+    db.execute(update(Organization).where(Organization.id == ORG_ID).values(id=Organization.id))
+
+
+def change[T](actor_id: int, target_id: int, fn: Callable[[Session, User, User], T]) -> tuple[T, dict[str, Any]]:
+    """Run one change to an account, in its own transaction under lock(), with the actor and target read after
+    the lock (so a role changed meanwhile counts). Returns fn's result and the target as admins see it.
+    Blocking: run it in a worker thread."""
+    try:
+        with session_scope() as db:
+            lock(db)
+            actor, target = db.get(User, actor_id), db.get(User, target_id)
+            if actor is None or actor.disabled_at is not None or rank(actor.role) < rank("admin"):
+                raise Refused(403, "You can no longer manage people.")
+            if target is None:
+                raise Refused(404, "Person not found")
+            result = fn(db, actor, target)
+            return result, person(target)
+    except OperationalError as e:
+        if getattr(e.orig, "sqlstate", None) == "55P03":  # lock_timeout: another change holds the lock
+            raise Refused(503, "Someone else is changing people right now. Try again.") from e
+        raise
 
 
 def _may_manage(actor: User, target: User) -> None:
@@ -104,14 +134,17 @@ def record(db: Session, actor: User | None, action: Action, target: User | None,
     )
 
 
-# ------------------------------------------------------------------ changes (the caller commits)
+def revoke_token(db: Session, user_id: int) -> None:
+    """Delete the access token external apps use (they sign in again with the new password)."""
+    db.query(AcpToken).filter(AcpToken.user_id == user_id).delete(synchronize_session=False)
+
+
+# ------------------------------------------------------------------ changes (run them with change())
 
 
 def set_role(db: Session, actor: User, target: User, role: Role) -> None:
     if actor.role != "owner":
         raise Refused(403, "Only an owner can change roles.")
-    _lock(db)
-    db.refresh(target)
     if target.role == role:
         return
     if role != "owner":
@@ -122,8 +155,6 @@ def set_role(db: Session, actor: User, target: User, role: Role) -> None:
 
 def deactivate(db: Session, actor: User, target: User) -> None:
     _may_manage(actor, target)
-    _lock(db)
-    db.refresh(target)
     if target.disabled_at is not None:
         return
     _keep_an_owner(db, target)
@@ -147,6 +178,7 @@ def reset_password(db: Session, actor: User, target: User) -> str:
     target.password_hash = hash_password(password)
     target.must_change_password = True
     sign_out_everywhere(db, target.id)
+    revoke_token(db, target.id)
     record(db, actor, "password_reset", target)
     return password
 
@@ -155,7 +187,7 @@ def sign_out(db: Session, actor: User, target: User) -> None:
     """End every session, and the access token external apps use."""
     _may_manage(actor, target)
     sign_out_everywhere(db, target.id)
-    db.query(AcpToken).filter(AcpToken.user_id == target.id).delete(synchronize_session=False)
+    revoke_token(db, target.id)
     record(db, actor, "signed_out", target)
 
 
@@ -164,8 +196,6 @@ def delete(db: Session, actor: User, target: User, confirm: str) -> None:
     _may_manage(actor, target)
     if confirm.strip().lower() != target.email:
         raise Refused(409, "Type the person's email address to confirm.")
-    _lock(db)
-    db.refresh(target)
     _keep_an_owner(db, target)
     record(db, actor, "deleted", target, name=target.name)
     db.delete(target)
@@ -191,14 +221,41 @@ async def cut_off(user_id: int) -> None:
 
 
 async def forget(user_id: int) -> None:
-    """After deleting an account: throw its sandbox away and delete its folder (workspace, skills, apps)."""
+    """After deleting an account: throw its sandbox away and delete its folder (workspace, skills, apps).
+    The folder is first moved aside in one rename, so a later account given the same id (SQLite reuses the
+    highest one) never starts with the deleted person's files, even if the delete below fails part way."""
     from acf import sandbox
 
     sbx = sandbox.get_sandbox(user_id)
-    with contextlib.suppress(Exception):
+    try:
         async with sbx.locked():
             await sbx.reset()
-    await asyncio.to_thread(shutil.rmtree, workspace.user_root(user_id), True)
+    except Exception:  # noqa: BLE001 - the folder goes below either way
+        log.exception("could not reset the sandbox of deleted user %s", user_id)
+    await asyncio.to_thread(_remove_folder, user_id)
+
+
+def _remove_folder(user_id: int) -> None:
+    root = workspace.user_root(user_id)
+    if not root.exists():
+        return
+    gone = root.with_name(f".deleted-{user_id}-{secrets.token_hex(4)}")
+    try:
+        root.rename(gone)
+    except OSError:
+        log.exception("could not move aside the folder of deleted user %s: %s is left", user_id, root)
+        return
+
+    def retry_writable(func, path, _exc) -> None:  # read-only folders (e.g. a Go module cache)
+        os.chmod(os.path.dirname(path), 0o700)
+        if os.path.isdir(path) and not os.path.islink(path):
+            os.chmod(path, 0o700)
+        func(path)
+
+    try:
+        shutil.rmtree(gone, onexc=retry_writable)
+    except OSError:
+        log.exception("could not delete the files of deleted user %s: %s is left", user_id, gone)
 
 
 # ------------------------------------------------------------------ the admin log

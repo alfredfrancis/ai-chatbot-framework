@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import anyio
@@ -134,6 +135,7 @@ def signup(body: Credentials, resp: Response, db: Session = Depends(get_db, scop
     email = body.email.strip().lower()
     if "@" not in email:
         raise HTTPException(400, "Enter a valid email address")
+    admin.lock(db)  # two first sign-ups at once: only one becomes the owner
     has_users = db.query(User.id).first() is not None
     if has_users and not config.settings.allow_signup:
         raise HTTPException(403, "Sign-ups are closed on this server")
@@ -189,21 +191,26 @@ class PasswordChange(BaseModel):
 
 
 @router.post("/auth/password")
-def change_password(
-    body: PasswordChange,
-    request: Request,
-    db: Session = Depends(get_db, scope="function"),
-    user: User = Depends(current_user),
-) -> dict:
-    """Choose a new password. Signs out every other session."""
-    if not user.must_change_password and not verify_password(body.current_password, user.password_hash):
-        raise HTTPException(403, "Your current password is not right")
-    if verify_password(body.new_password, user.password_hash):
-        raise HTTPException(400, "Choose a password that is different from the one you have now")
-    user.password_hash = hash_password(body.new_password)
-    user.must_change_password = False
-    sign_out_everywhere(db, user.id, keep=request.cookies.get(COOKIE))
-    return {"user": _user_dict(user)}
+async def change_password(body: PasswordChange, request: Request, user: User = Depends(current_user)) -> dict:
+    """Choose a new password. Signs out every other session, the external apps' access token, and every open
+    chat connection (this browser's reconnects with its session)."""
+
+    def change() -> dict:
+        with session_scope() as db:
+            me = db.get(User, user.id)
+            if not me.must_change_password and not verify_password(body.current_password, me.password_hash):
+                raise HTTPException(403, "Your current password is not right")
+            if verify_password(body.new_password, me.password_hash):
+                raise HTTPException(400, "Choose a password that is different from the one you have now")
+            me.password_hash = hash_password(body.new_password)
+            me.must_change_password = False
+            sign_out_everywhere(db, me.id, keep=request.cookies.get(COOKIE))
+            admin.revoke_token(db, me.id)
+            return _user_dict(me)
+
+    out = await anyio.to_thread.run_sync(change)
+    await acp.sign_out(user.id)
+    return {"user": out}
 
 
 # ------------------------------------------------------------------ projects (see acf.projects)
@@ -1078,15 +1085,12 @@ class DeleteUserIn(BaseModel):
     confirm: str = Field(max_length=320)  # the person's email, typed again
 
 
-def _target(db: Session, user_id: int) -> User:
-    target = db.get(User, user_id)
-    if target is None:
-        raise HTTPException(404, "Person not found")
-    return target
-
-
-def _refused(e: admin.Refused) -> HTTPException:
-    return HTTPException(e.status, e.message)
+async def _change(actor: User, user_id: int, fn: Callable[[Session, User, User], Any]) -> tuple[Any, dict]:
+    """Run an admin change in a worker thread (it waits on the organization lock) and commit it."""
+    try:
+        return await anyio.to_thread.run_sync(admin.change, actor.id, user_id, fn)
+    except admin.Refused as e:
+        raise HTTPException(e.status, e.message) from e
 
 
 @router.get("/admin/users")
@@ -1101,76 +1105,48 @@ def admin_users(
 
 
 @router.put("/admin/users/{user_id}/role")
-def admin_set_role(user_id: int, body: RoleIn, actor: Owner, db: Session = Depends(get_db, scope="function")) -> dict:
-    target = _target(db, user_id)
-    try:
-        admin.set_role(db, actor, target, body.role)
-    except admin.Refused as e:
-        raise _refused(e) from e
-    return admin.person(target)
+async def admin_set_role(user_id: int, body: RoleIn, actor: Owner) -> dict:
+    _, target = await _change(actor, user_id, lambda db, a, t: admin.set_role(db, a, t, body.role))
+    return target
 
 
 @router.post("/admin/users/{user_id}/deactivate")
-async def admin_deactivate(user_id: int, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+async def admin_deactivate(user_id: int, actor: Admin) -> dict:
     """Turn the account off: it can't sign in, its sessions end, and what runs for it stops, in every process."""
-    target = _target(db, user_id)
-    try:
-        admin.deactivate(db, actor, target)
-    except admin.Refused as e:
-        raise _refused(e) from e
-    db.commit()  # signed out and refused everywhere before anything is stopped
+    _, target = await _change(actor, user_id, admin.deactivate)  # committed: refused everywhere from now on
     await admin.cut_off(user_id)
-    return admin.person(target)
+    return target
 
 
 @router.post("/admin/users/{user_id}/reactivate")
-def admin_reactivate(user_id: int, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
-    target = _target(db, user_id)
-    try:
-        admin.reactivate(db, actor, target)
-    except admin.Refused as e:
-        raise _refused(e) from e
-    return admin.person(target)
+async def admin_reactivate(user_id: int, actor: Admin) -> dict:
+    _, target = await _change(actor, user_id, admin.reactivate)
+    return target
 
 
 @router.post("/admin/users/{user_id}/reset-password")
-async def admin_reset_password(user_id: int, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+async def admin_reset_password(user_id: int, actor: Admin) -> dict:
     """A temporary password, shown to the admin once; the person chooses a new one when they sign in with it."""
-    target = _target(db, user_id)
-    try:
-        password = admin.reset_password(db, actor, target)
-    except admin.Refused as e:
-        raise _refused(e) from e
-    db.commit()
+    password, target = await _change(actor, user_id, admin.reset_password)
     await acp.sign_out(user_id)
-    return {"user": admin.person(target), "password": password}
+    return {"user": target, "password": password}
 
 
 @router.post("/admin/users/{user_id}/sign-out")
-async def admin_sign_out(user_id: int, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
-    target = _target(db, user_id)
-    try:
-        admin.sign_out(db, actor, target)
-    except admin.Refused as e:
-        raise _refused(e) from e
-    db.commit()
+async def admin_sign_out(user_id: int, actor: Admin) -> dict:
+    _, target = await _change(actor, user_id, admin.sign_out)
     await acp.sign_out(user_id)
-    return admin.person(target)
+    return target
 
 
 @router.delete("/admin/users/{user_id}")
-async def admin_delete_user(
-    user_id: int, body: DeleteUserIn, actor: Admin, db: Session = Depends(get_db, scope="function")
-) -> dict:
+async def admin_delete_user(user_id: int, body: DeleteUserIn, actor: Admin) -> dict:
     """Delete the account with its chats, tasks, skills, apps and files. Can't be undone."""
-    target = _target(db, user_id)
+    await _change(actor, user_id, lambda db, a, t: admin.delete(db, a, t, body.confirm))
     try:
-        admin.delete(db, actor, target, body.confirm)
-    except admin.Refused as e:
-        raise _refused(e) from e
-    db.commit()
-    await admin.cut_off(user_id)
-    await admin.forget(user_id)
+        await admin.cut_off(user_id)
+    finally:
+        await admin.forget(user_id)  # the account is gone: its files go too, whatever stopping did
     return {"ok": True}
 
 

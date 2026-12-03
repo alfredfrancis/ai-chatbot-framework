@@ -407,6 +407,9 @@ class Run:
                 log.warning("compaction failed: %s", e)
 
             for _ in range(config.settings.max_agent_steps):
+                if not await asyncio.to_thread(_still_active, self.user.id):
+                    self.stop_reason = "cancelled"  # deactivated: the stop signal may have come before this run
+                    return
                 try:
                     ai, stream_id = await self._think(model, cfg, system, history)
                 except asyncio.CancelledError:
@@ -628,6 +631,13 @@ def _on_stop_user(msg: dict[str, Any]) -> None:
         run.stop()
     for job in [j for j in JOBS.values() if j.user.id == msg["user_id"]]:
         job.task.cancel()
+    review.cancel(msg["user_id"])
+
+
+def _still_active(user_id: int) -> bool:
+    with session_scope() as db:
+        user = db.get(User, user_id)
+        return user is not None and user.disabled_at is None
 
 
 def _on_steer(msg: dict[str, Any]) -> None:

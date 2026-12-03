@@ -89,7 +89,8 @@ A closer look at what AI Chatbot Framework does. The [README](../README.md) has 
     access token, stops what the agent is doing for them (in every app process), skips their scheduled tasks
     and stops their sandbox. Their files are kept; **Reactivate** lets them back in.
   - **Reset password** gives the admin a temporary password, shown once; the person chooses a new one when
-    they sign in with it. **Sign out everywhere** ends every session and the access token.
+    they sign in with it. It signs them out everywhere and ends their access token, as **Sign out everywhere**
+    does. Choosing a new password yourself does the same for your other sessions and your access token.
   - **Delete** (after typing the person's email) removes the account with its chats, tasks, skills, apps and
     files.
   - The **Admin log** lists every change (who, what, to whom, when) and downloads as CSV. Admins see

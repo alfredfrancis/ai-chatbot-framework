@@ -150,6 +150,50 @@ async def test_a_deactivated_owner_does_not_count(people, only_owner):
     assert r.status_code == 409
 
 
+async def test_concurrent_role_changes_and_deactivations_never_hang(people, recording, only_owner):
+    """Role changes and deactivations wait for each other on the organization lock; none may wait on the event
+    loop, or a change holding the lock could never commit (the whole process would hang)."""
+    owner = await people("owner")
+    flip = [await people("member") for _ in range(4)]
+    switch = [await people("member") for _ in range(4)]
+
+    async def rounds() -> None:
+        for n in range(3):
+            role = "admin" if n % 2 == 0 else "member"
+            calls = [owner.client.put(f"/api/admin/users/{p.id}/role", json={"role": role}) for p in flip]
+            calls += [owner.client.post(f"/api/admin/users/{p.id}/deactivate") for p in switch]
+            calls += [owner.client.get("/api/health")]
+            assert all(r.status_code == 200 for r in await asyncio.gather(*calls))
+            reactivated = [owner.client.post(f"/api/admin/users/{p.id}/reactivate") for p in switch]
+            assert all(r.status_code == 200 for r in await asyncio.gather(*reactivated))
+
+    await asyncio.wait_for(rounds(), timeout=60)
+
+
+async def test_two_owners_removing_each_other_at_once_leave_one(people, recording, only_owner):
+    for _ in range(5):
+        a, b = await people("owner"), await people("owner")
+        await asyncio.gather(
+            a.client.put(f"/api/admin/users/{b.id}/role", json={"role": "member"}),
+            b.client.post(f"/api/admin/users/{a.id}/deactivate"),
+        )
+        with session_scope() as db:
+            left = db.query(User).filter(User.id.in_((a.id, b.id)), User.role == "owner", User.disabled_at.is_(None))
+            assert left.count() == 1
+            db.query(User).filter(User.id.in_((a.id, b.id))).update({User.role: "member"}, synchronize_session=False)
+
+
+async def test_an_admin_demoted_meanwhile_can_no_longer_manage_people(people):
+    owner, ada, maya = await people("owner"), await people("admin"), await people("member")
+    await owner.client.put(f"/api/admin/users/{ada.id}/role", json={"role": "member"})
+    # Ada's cookie still works, but the change re-reads her role under the lock.
+    from acf import admin
+
+    with pytest.raises(admin.Refused) as e:
+        await asyncio.to_thread(admin.change, ada.id, maya.id, admin.deactivate)
+    assert e.value.status == 403
+
+
 async def test_admins_manage_members_only(people):
     admin, other_admin, owner, member = (
         await people("admin"),
@@ -207,6 +251,26 @@ async def test_the_first_account_on_a_server_is_its_owner(fresh_db, client):
     await client.post("/api/auth/logout")
     second = await client.post("/api/auth/signup", json={"email": "second@example.com", "password": PASSWORD})
     assert second.json()["user"]["role"] == "member"
+
+
+async def test_simultaneous_first_sign_ups_make_one_owner(fresh_db, monkeypatch):
+    from acf.main import create_app
+
+    monkeypatch.setattr(config.settings, "allow_signup", False)
+    app = create_app()
+    clients = [httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") for _ in range(5)]
+    try:
+        await asyncio.gather(
+            *(
+                c.post("/api/auth/signup", json={"email": f"first{i}@example.com", "password": PASSWORD})
+                for i, c in enumerate(clients)
+            )
+        )
+    finally:
+        for c in clients:
+            await c.aclose()
+    with session_scope() as db:
+        assert [u.role for u in db.query(User).all()] == ["owner"]  # sign-up is closed once someone owns it
 
 
 # ------------------------------------------------------------------ authorisation
@@ -395,6 +459,46 @@ async def test_reset_password_must_be_changed_at_next_sign_in(people):
     assert wrong.status_code == 403
 
 
+async def test_a_new_password_ends_the_token_and_open_connections(people):
+    admin, maya = await people("admin"), await people("member")
+    token = (await maya.client.post("/api/acp/token")).json()["value"]
+    headers = {"authorization": f"Bearer {token}"}
+    async with acp_connect(maya.client, headers) as other:  # e.g. someone with a stolen token
+        r = await maya.client.post(
+            "/api/auth/password", json={"new_password": "a brand new one", "current_password": PASSWORD}
+        )
+        assert r.status_code == 200
+        await _wait(lambda: other._reader.done())
+    with pytest.raises(Rejected):
+        async with acp_connect(maya.client, headers):
+            pass
+    async with acp_connect(maya.client) as acp:  # this browser's session reconnects
+        await acp.request("initialize", {"protocolVersion": 1})
+
+    # An admin's reset ends the token too, so it doesn't work again once the person picks a new password.
+    token = (await maya.client.post("/api/acp/token")).json()["value"]
+    temporary = (await admin.client.post(f"/api/admin/users/{maya.id}/reset-password")).json()["password"]
+    await maya.client.post("/api/auth/login", json={"email": maya.email, "password": temporary})
+    await maya.client.post("/api/auth/password", json={"new_password": "yet another one"})
+    with pytest.raises(Rejected):
+        async with acp_connect(maya.client, {"authorization": f"Bearer {token}"}):
+            pass
+
+
+async def test_a_run_stops_at_its_next_step_once_the_account_is_off(people):
+    """A run can start after the stop signal went out (it was let in just before): it checks before each step."""
+    maya = await people("member")
+    chat = (await maya.client.post("/api/chats", json={})).json()["id"]
+    with session_scope() as db:
+        user = db.get(User, maya.id)
+        user.disabled_at = utcnow()  # no signal: as if it was missed
+    run, _ = await agent.start(user, chat, "hello")
+    await _wait(lambda: run.done)
+    assert (run.result or {}).get("stop_reason") == "cancelled"
+    with session_scope() as db:
+        assert db.query(Message).filter_by(chat_id=chat, role="assistant").count() == 0
+
+
 async def test_sign_out_everywhere_ends_sessions_connections_and_the_token(people):
     admin, maya = await people("admin"), await people("member")
     token = (await maya.client.post("/api/acp/token")).json()["value"]
@@ -430,6 +534,19 @@ async def test_delete_removes_the_account_and_its_files(people, recording):
     assert (
         await owner.client.request("DELETE", f"/api/admin/users/{maya.id}", json={"confirm": "x"})
     ).status_code == 404
+
+
+async def test_delete_removes_read_only_files_too(people, recording):
+    owner, maya = await people("owner"), await people("member")
+    cache = workspace.workspace_dir(maya.id) / "go" / "pkg"
+    cache.mkdir(parents=True)
+    (cache / "mod.go").write_text("package x")
+    cache.chmod(0o500)  # Go's module cache is read-only
+    r = await owner.client.request("DELETE", f"/api/admin/users/{maya.id}", json={"confirm": maya.email})
+    assert r.status_code == 200
+    users = workspace.user_root(maya.id).parent
+    assert not workspace.user_root(maya.id).exists()
+    assert not [p for p in users.iterdir() if p.name.startswith(f".deleted-{maya.id}-")]
 
 
 # ------------------------------------------------------------------ the admin log

@@ -196,6 +196,13 @@ async def _review_once(user: User, chat_id: int, users: int, system: str) -> Non
         await bus.current().unlock(lock)
 
 
+def cancel(user_id: int) -> None:
+    """Stop the user's running review in this process (a deactivated or deleted account)."""
+    task = _active.get(user_id)
+    if task:
+        task.cancel()
+
+
 async def wait(user_id: int) -> None:
     """Wait for the user's running review, if any (tests)."""
     task = _active.get(user_id)

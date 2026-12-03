@@ -643,9 +643,14 @@ async def sign_out(user_id: int) -> None:
     await bus.current().signal({"op": "sign_out", "user_id": user_id})
 
 
+_closing: set[asyncio.Task] = set()  # held until done: the loop keeps only weak references to tasks
+
+
 def _on_sign_out(msg: dict[str, Any]) -> None:
     for conn in list(_open.get(msg["user_id"], ())):
-        asyncio.create_task(conn.close(SIGNED_OUT))
+        task = asyncio.create_task(conn.close(SIGNED_OUT))
+        _closing.add(task)
+        task.add_done_callback(_closing.discard)
 
 
 bus.handle("sign_out", _on_sign_out)
