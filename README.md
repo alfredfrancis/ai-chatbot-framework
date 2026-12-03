@@ -35,8 +35,9 @@ their own locked-down sandbox.
 
 ## Features
 
-- **Any model.** Claude by default; OpenAI, Ollama, OpenRouter, vLLM, LiteLLM or any other
-  [LangChain](https://python.langchain.com) chat provider. Users can bring their own key.
+- **Any model.** Claude by default; OpenAI, [Kado](https://kado.so/docs) (Managed Free), Ollama,
+  OpenRouter, vLLM, LiteLLM or any other [LangChain](https://python.langchain.com) chat provider. Users can
+  bring their own key.
 - **A private computer per user.** One Docker sandbox with a persistent `/workspace`, resource limits and
   no Linux capabilities. Commands and local MCP servers run there.
 - **A small, fast agent loop.** Four tools (`read`, `write`, `edit`, `bash`), parallel tool calls,
@@ -198,12 +199,12 @@ Each chat can switch model and effort from its message box.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ACF_LLM_PROVIDER` | `anthropic` | Any LangChain provider id: `anthropic`, `openai`, `ollama`, `google_genai`, … |
+| `ACF_LLM_PROVIDER` | `anthropic` | Any LangChain provider id (`anthropic`, `openai`, `ollama`, `google_genai`, …) or `kado` (Managed Free) |
 | `ACF_LLM_PROVIDERS` | providers that take an API key | Providers users may choose (comma-separated, `*` = any). The server's own is always allowed |
-| `ACF_LLM_MODEL` | `claude-opus-5-5` / `gpt-4.1-mini` | Default model |
+| `ACF_LLM_MODEL` | `claude-opus-5-5` / `gpt-4.1-mini` / `kado` | Default model |
 | `ACF_MODELS_FILE` | built-in list | JSON list of the models users can pick, with their effort levels, default effort and token window (see below) |
 | `ACF_CUSTOM_MODELS` | `true` | Users may add models of their own; `false` limits everyone to the models list |
-| `ACF_LLM_API_KEY` | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Server-wide key, used by every user without their own. Only sent to the server's provider and `ACF_LLM_BASE_URL` |
+| `ACF_LLM_API_KEY` | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `KADO_API_KEY` | Server-wide key, used by every user without their own. Only sent to the server's provider and `ACF_LLM_BASE_URL` |
 | `ACF_SECRET_KEY` | generated in `ACF_DATA_DIR/secret.key` | Encrypts API keys, MCP configs and OAuth tokens in the database. Required by the production stack |
 | `ACF_LLM_BASE_URL` | provider default | e.g. `http://localhost:11434/v1` with `openai` for Ollama |
 | `ACF_MAX_AGENT_STEPS` | `40` | Model calls per message (and per sub-agent) |
@@ -242,7 +243,7 @@ Each chat can switch model and effort from its message box.
 ### Models
 
 The models users can pick come from a built-in list (Claude Opus/Sonnet/Haiku/Fable, GPT-5, GPT-5 mini,
-GPT-4.1 mini), or from `ACF_MODELS_FILE`, which replaces it:
+GPT-4.1 mini, Kado), or from `ACF_MODELS_FILE`, which replaces it:
 
 ```json
 [

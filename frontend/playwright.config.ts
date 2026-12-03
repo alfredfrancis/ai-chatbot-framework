@@ -1,6 +1,7 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const py = process.env.PYTHON ?? `${root}.venv/bin/python`;
 
 export default defineConfig({
@@ -20,13 +21,13 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: "dark" } }],
   webServer: [
     {
-      command: `${py} -m tests.fakes.fake_llm --port 9100`,
+      command: `"${py}" -m tests.fakes.fake_llm --port 9100`,
       cwd: `${root}backend`,
       url: "http://127.0.0.1:9100/_requests",
       reuseExistingServer: !process.env.CI,
     },
     {
-      command: `${py} -m tests.fakes.oauth_mcp --port 9200`,
+      command: `"${py}" -m tests.fakes.oauth_mcp --port 9200`,
       cwd: `${root}backend`,
       url: "http://127.0.0.1:9200/.well-known/oauth-authorization-server",
       reuseExistingServer: !process.env.CI,

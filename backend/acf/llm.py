@@ -8,19 +8,22 @@ OpenAI-compatible server (Ollama, OpenRouter, vLLM, LiteLLM).
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import hmac
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, SystemMessage
 from opentelemetry.trace import SpanKind
 
 from acf import config, models, telemetry
 
 # What "fast" means for a sub-agent, per provider (ACF_SUBAGENT_FAST_MODEL overrides it).
 FAST_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-4.1-mini"}
+KADO_BASE_URL = "https://api.kado.so/v1"
 
 
 # Sent instead of a key when the user has none for their own provider or server.
@@ -31,6 +34,17 @@ class LLMError(RuntimeError):
     pass
 
 
+def _safety_identifier(user: Any) -> str:
+    """Stable, pseudonymous per-user identifier for providers that enforce per-user limits (Kado)."""
+    uid = getattr(user, "id", None)
+    if uid is None:
+        return ""
+    s = config.settings
+    key = (s.secret_key or s.public_url or "acf").encode()
+    digest = hmac.new(key, f"kado:{uid}".encode(), hashlib.sha256).hexdigest()[:24]
+    return f"usr_{digest}"
+
+
 @dataclass
 class LLMConfig:
     provider: str
@@ -39,6 +53,7 @@ class LLMConfig:
     base_url: str
     effort: str = ""  # "" = the provider's own default
     context_window: int = 0  # the token window for the context meter and compaction (0 = the model's own)
+    safety_identifier: str = ""  # opaque per-user id for providers that expect one (e.g. Kado)
 
     @property
     def key(self) -> str:
@@ -70,6 +85,7 @@ class LLMConfig:
             base_url=base_url,
             effort=models.resolve_effort(key, effort or user.llm_effort or ""),
             context_window=models.window_for(user, key),
+            safety_identifier=_safety_identifier(user) if provider == "kado" else "",
         )
 
     @classmethod
@@ -124,12 +140,29 @@ def make_model(cfg: LLMConfig) -> BaseChatModel:
         kwargs["timeout"] = 600
         if cfg.effort:
             kwargs["reasoning_effort"] = cfg.effort
+    elif cfg.provider == "kado":
+        kwargs["base_url"] = cfg.base_url or KADO_BASE_URL
+        kwargs["timeout"] = 600
+        kwargs["stream_usage"] = True
+        if cfg.safety_identifier:
+            kwargs["extra_body"] = {"safety_identifier": cfg.safety_identifier}
+    provider = "openai" if cfg.provider == "kado" else cfg.provider
     try:
-        return init_chat_model(cfg.model, model_provider=cfg.provider, **kwargs)
+        return init_chat_model(cfg.model, model_provider=provider, **kwargs)
     except ImportError as e:
         raise LLMError(f"Provider '{cfg.provider}' is not installed: {e}") from e
     except Exception as e:  # noqa: BLE001 - bad provider names, missing keys…
         raise LLMError(f"Could not set up the model: {e}") from e
+
+
+def system_message(provider: str, *parts: str) -> SystemMessage:
+    """System prompt as a plain string for OpenAI-compatible gateways like Kado, or with cache_control
+    blocks where providers support it."""
+    if provider == "kado":
+        return SystemMessage(content="".join(parts))
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": parts[0], "cache_control": {"type": "ephemeral"}}]
+    blocks.extend({"type": "text", "text": p} for p in parts[1:] if p)
+    return SystemMessage(content=blocks)
 
 
 @contextlib.contextmanager
