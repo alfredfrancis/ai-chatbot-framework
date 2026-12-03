@@ -61,7 +61,8 @@ ORG_ID = 1  # one company per install: the organizations table has this one row 
 
 class Organization(Base):
     """The company this install serves: the root of tenancy. `settings` is extended by later features
-    (allowed sign-up domains, budgets); secrets go in EncryptedText columns, never in it."""
+    (allowed_domains: the email domains that may sign up, see acf.auth.signup_mode; budgets); secrets go in
+    EncryptedText columns, never in it."""
 
     __tablename__ = "organizations"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -237,6 +238,25 @@ class AdminEvent(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class Invite(Base):
+    """An invite link for one email address (see acf.invites). Only the token's hash is kept: the link is shown
+    once. Rows stay after they are used or revoked, so an old link can say what became of it."""
+
+    __tablename__ = "invites"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    role: Mapped[str] = mapped_column(String(16))  # "member" or "admin": an invite never grants owner
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class OAuthToken(Base):

@@ -47,7 +47,8 @@ export async function openSteps(page: Page, scope = page.locator("body")) {
 /** The app processes start-acf.sh runs (E2E_REPLICAS of them behind one address, else one), numbered from 1. */
 export const APPS = Array.from({ length: Math.max(1, Number(process.env.E2E_REPLICAS ?? 1)) }, (_, i) => i + 1);
 const CTL = process.env.E2E_CTL_DIR ?? new URL("../test-results/acf-ctl/", import.meta.url).pathname;
-const appUrl = (n: number) => `http://127.0.0.1:${APPS.length > 1 ? 8765 + n : 8765}/api/health`;
+const PORT = Number(process.env.ACF_PORT ?? 8765);
+const appUrl = (n: number) => `http://127.0.0.1:${APPS.length > 1 ? PORT + n : PORT}/api/health`;
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /** Stop app process `n` and keep it down until startApp(n). SIGTERM is a deploy (running agents get their

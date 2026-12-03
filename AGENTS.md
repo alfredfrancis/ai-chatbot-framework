@@ -19,6 +19,8 @@ backend/acf/
   migrations/        Alembic migrations, run at startup; `make migration m="…"` writes one from model changes
   auth.py            email/password (scrypt), cookie sessions, roles (member < admin < owner), require_role
   admin.py           managing people: roles, the last-owner rule, deactivation, resets, deletion, the admin log
+  invites.py         invite links (hashed, single use, rate limited through the bus); sign-up domains live in auth.py
+  mailer.py          optional SMTP (ACF_SMTP_*), sent in a worker thread, best-effort
   llm.py             LangChain init_chat_model, friendly errors, token estimate; `traced` wraps every model call
   usage.py           spending ledger: one usage_events row per model call (from `traced`); month spend
   prices.py          model prices (admin overrides in model_prices, defaults next to the models list), cost in micro-dollars
@@ -45,7 +47,7 @@ backend/acf/
   scheduler.py       tasks: repeating (cron) or one-off (run_at)
   system_mcp.py      built-in `system` MCP server: app features for the agent (tasks)
   api/routes.py      every HTTP endpoint
-backend/tests/       pytest; fakes/ = scripted model server + stdio MCP + OAuth MCP servers
+backend/tests/       pytest; fakes/ = scripted model server + stdio MCP + OAuth MCP + SMTP servers
 frontend/src/        React + Vite; pages/ per screen; openui/ = the component library personal apps and chat views are written in; styles.css (components) + tokens.css (generated)
 design/              tokens.json (source of truth), README.md (brand book), components.css
 PRODUCT.md           who it's for, purpose, principles, accessibility bar (read before UI or copy work)

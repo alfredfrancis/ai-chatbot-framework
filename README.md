@@ -64,6 +64,8 @@ their own locked-down sandbox.
 - **People and roles.** Members, admins and owners. Admins manage people on one page: deactivate an
   account (signed out and stopped at once), reset a password, sign someone out everywhere, and read the
   admin log. Admins never see anyone's chats or files.
+- **Invites and company sign-up.** People join with a single-use invite link (copied, or emailed when SMTP
+  is set up), or sign up with an address at one of the company's email domains.
 - **Built to scale.** Stateless app processes behind Caddy, with PostgreSQL and Redis. Add or remove
   processes at any time.
 - **A calm interface.** Keyboard-first (⌘K, shortcuts), dark and light themes, works on a phone and
@@ -129,7 +131,8 @@ docker compose up -d        # or: make up
 
 **Your account.** Set `ACF_ADMIN_EMAIL` and `ACF_ADMIN_PASSWORD` in `.env` to create your account at
 startup; sign-ups are then closed unless `ACF_ALLOW_SIGNUP=true`. Without them, open
-`https://<ACF_DOMAIN>`, create the first account, then set `ACF_ALLOW_SIGNUP=false`.
+`https://<ACF_DOMAIN>`, create the first account, then set `ACF_ALLOW_SIGNUP=false`. Then invite people, or
+let your colleagues sign up with the company's email domain (see [Joining](#joining)).
 
 **HTTPS.** [Caddy](https://caddyserver.com) gets and renews the certificate; ports 80 and 443 must be open.
 To use other host ports, set `ACF_HTTP_PORT` / `ACF_HTTPS_PORT` (e.g. `127.0.0.1:8088` behind a tunnel or
@@ -326,7 +329,12 @@ Each chat can switch model and effort from its message box.
 | `ACF_DATA_DIR` | `./data` | Workspaces (and the SQLite file when no `ACF_DB_URL` is set) |
 | `ACF_ADMIN_EMAIL` / `ACF_ADMIN_PASSWORD` | – | Main account, created at startup as an active owner (reactivated and made owner again if it was changed); its password is reset to this value (and its sessions signed out) when it changes. Without it, the first account is the owner |
 | `ACF_ADMIN_NAME` | email name | Display name for the main account |
-| `ACF_ALLOW_SIGNUP` | `true`, `false` if `ACF_ADMIN_EMAIL` is set | Open sign-ups. When `false`, the first account can still be created on an empty server |
+| `ACF_ALLOW_SIGNUP` | `true`, `false` if `ACF_ADMIN_EMAIL` is set | Open sign-ups, limited to the email domains admins list under **Admin → Sign-in** (see [Joining](#joining)). When `false`, people join by invite only; the first account can still be created on an empty server |
+| `ACF_PUBLIC_URL` | `http://localhost:8000` | The address people open, e.g. `https://acf.example.com`. Invite links and OAuth redirects are built on it |
+| `ACF_SMTP_HOST` / `ACF_SMTP_PORT` | – / `587` (`465` with `ssl`) | Mail server for invite emails. Unset: admins copy each invite link instead |
+| `ACF_SMTP_TLS` | `starttls` | `starttls`, `ssl` (TLS from the start) or `none` (only for a relay on a trusted network). The server's certificate and name are checked |
+| `ACF_SMTP_USER` / `ACF_SMTP_PASSWORD` | – | Sign-in for the mail server, if it needs one. The password is read from the environment only |
+| `ACF_SMTP_FROM` | – (required with `ACF_SMTP_HOST`) | The sender of invite emails, e.g. `AI Chatbot Framework <acf@example.com>` |
 | `ACF_COOKIE_SECURE` | `false` | `true` behind HTTPS |
 | `ACF_SANDBOX` | `docker` | `docker`, `kubernetes` (a pod per user, see below), `local` for development (**not isolated**), or your own adapter as `package.module:Class` (see [architecture](docs/architecture.md#sandboxes-backendacfsandboxpy)). Upgrading an adapter from 2.0.0-beta.1 or earlier: rename its `exec` method to `run`; the app refuses to start with one that still defines `exec` |
 | `ACF_SANDBOX_IMAGE` | `acf-sandbox:latest` | Sandbox image |
@@ -346,6 +354,30 @@ Each chat can switch model and effort from its message box.
 | `ACF_LOG_FORMAT` | `text` | `json` writes one JSON object per line to stderr (`ts`, `level`, `logger`, `message`, plus `request_id`, `user_id`, `chat_id`, `run_id` and `task_id` where they apply, and `exc` for a traceback). A request keeps an incoming `X-Request-Id` (and returns it); a run is `run_id`, shared by its sub-agents. Message text and tool output are never logged, and key-like tokens are redacted. Inside a span, lines also carry `trace_id` and `span_id` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | – (off) | OpenTelemetry traces and metrics over OTLP/HTTP (protobuf) to this collector address, e.g. `http://otel-collector:4318`. `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `..._METRICS_ENDPOINT` turn on one signal only. Unset, nothing is exported and nothing is measured. The other standard `OTEL_*` variables apply (`OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_TRACES_SAMPLER`, `OTEL_METRIC_EXPORT_INTERVAL`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SDK_DISABLED`…). Spans: each HTTP request (by route), `acf.run`, `acf.turn`, `acf.llm`, `acf.tool`, `acf.sandbox.exec`, `acf.follow`. Metrics: `acf.runs.active`, `acf.run.duration`, `acf.tool.calls`, `acf.sandbox.start.duration`, `acf.llm.tokens`, `acf.acp.connections`. No message text, tool arguments, commands or query strings are recorded, and no metric has a per-user label |
 | `OTEL_SERVICE_NAME` | `acf` | The service name on exported traces and metrics |
+
+### Joining
+
+People join a server in one of two ways:
+
+- **An invite link.** An admin invites one email address from **Admin → People → Invite people**, as a
+  member (an owner can also invite an admin; no invite makes an owner). The link works once, for that
+  address, for 7 days (1 to 30, chosen when it is made). It is shown once, to copy, and emailed too when
+  `ACF_SMTP_*` is set; a failed email still leaves the invite. Admins see and revoke pending invites on the
+  same page, and a new invite for an address replaces its pending one. Only a hash of each link is stored.
+  Invites work whatever the settings below say.
+- **Signing up.** Whether anyone can create an account follows `ACF_ALLOW_SIGNUP` and the email domains
+  under **Admin → Sign-in**:
+
+| `ACF_ALLOW_SIGNUP` | Domains listed | Who can sign up |
+|---|---|---|
+| `false` | any | No one: invites only (except the first account on an empty server) |
+| `true` | some | Addresses whose domain is exactly one listed, in any case: `acme.com` lets in `ann@acme.com`, not `ann@eu.acme.com` (list that one too) |
+| `true` | none | Anyone, as before |
+
+Trying invite links is rate limited per link and, for links that don't work, per client address, shared by
+every app process through the bus. Behind a reverse proxy, set uvicorn's `FORWARDED_ALLOW_IPS` to the proxy's
+address so the limit sees each client's own address; otherwise everyone shares the proxy's. Invites, revokes,
+accepted invites and changes to the domains are in the admin log.
 
 ### Models
 

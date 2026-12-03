@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { api, ApiError, ROLES, type AdminEvent, type Page, type Person, type Role } from "../api";
+import { api, ApiError, ROLES, type AdminEvent, type Invite, type Page, type Person, type Role, type SigninSettings } from "../api";
 import { Dialog } from "../components/Dialog";
-import { IconDownload } from "../components/icons";
+import { IconDownload, IconPlus } from "../components/icons";
+import { Toggle } from "../components/Toggle";
 import { MoreMenu, type MenuItem } from "../components/Menu";
 import { PageHeader, Topbar, useApp } from "../App";
 
@@ -28,6 +29,7 @@ function AdminTabs() {
   return (
     <nav className="seg admin-tabs" aria-label="Admin">
       <NavLink to="/admin/people" className={tab}>People</NavLink>
+      <NavLink to="/admin/sign-in" className={tab}>Sign-in</NavLink>
       <NavLink to="/admin/log" className={tab}>Admin log</NavLink>
     </nav>
   );
@@ -90,6 +92,8 @@ export function PeoplePage() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [typed, setTyped] = useState("");
   const [copied, setCopied] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  const [invites, setInvites] = useState<{ invites: Invite[]; email: boolean } | null>(null);
 
   const load = useCallback(() => {
     const params = new URLSearchParams({ q, offset: String(offset), limit: String(PAGE) });
@@ -98,6 +102,10 @@ export function PeoplePage() {
       .catch((e) => { if (e instanceof ApiError && e.status === 403) setForbidden(true); else setError(e.message); });
   }, [q, offset]);
   useEffect(() => { const t = setTimeout(load, q ? 200 : 0); return () => clearTimeout(t); }, [load, q]);
+  const loadInvites = useCallback(() => {
+    api.get<{ invites: Invite[]; email: boolean }>("/admin/invites").then(setInvites).catch(() => {});
+  }, []);
+  useEffect(loadInvites, [loadInvites]);
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
     setError(""); setMsg("");
@@ -157,8 +165,13 @@ export function PeoplePage() {
   if (forbidden) return <AdminFrame title="People" lead="Everyone who can sign in."><NotAllowed /></AdminFrame>;
   const cancel = <button type="button" className="btn" onClick={close} data-autofocus>Cancel</button>;
 
+  const revoke = (i: Invite) =>
+    act(async () => { await api.del(`/admin/invites/${i.id}`); loadInvites(); }, `The invite for ${i.email} is revoked.`);
+  const inviteButton = <button type="button" className="btn primary" onClick={() => setInviting(true)}><IconPlus />Invite people</button>;
+
   return (
-    <AdminFrame title="People" lead="Everyone who can sign in. Change what they can do, reset a password, or turn an account off.">
+    <AdminFrame title="People" lead="Everyone who can sign in. Invite people, change what they can do, reset a password, or turn an account off."
+      actions={inviteButton}>
       <div className="row-flex between wrap">
         <input className="input search" type="search" aria-label="Search people" placeholder="Search by name or email"
           value={q} maxLength={200} onChange={(e) => { setQ(e.target.value); setOffset(0); }} />
@@ -196,6 +209,8 @@ export function PeoplePage() {
         </div>
       )}
       {page && <Pager page={page} noun="People" onPage={setOffset} />}
+      {invites && invites.invites.length > 0 && <PendingInvites invites={invites.invites} onRevoke={revoke} />}
+      {inviting && <InviteDialog canEmail={!!invites?.email} onClose={() => { setInviting(false); loadInvites(); }} />}
 
       {ask?.kind === "deactivate" && (
         <Dialog alert title={`Deactivate ${name(ask.person)}?`} onClose={close}
@@ -255,6 +270,10 @@ const ACTION: Record<string, (d: Record<string, string>) => string> = {
   password_reset: () => "Reset the password",
   signed_out: () => "Signed out everywhere",
   deleted: () => "Deleted the account",
+  invite_created: (d) => `Invited as ${article(d.role as Role)} ${(ROLE_NAME[d.role as Role] ?? d.role).toLowerCase()}`,
+  invite_revoked: (d) => (d.reason ? "Replaced the invite with a new one" : "Revoked the invite"),
+  invite_accepted: () => "Joined with an invite",
+  signup_domains_changed: (d) => (d.to ? `Limited sign-ups to ${d.to}` : "Opened sign-ups to any email address"),
 };
 
 export function AdminLogPage() {
@@ -266,7 +285,7 @@ export function AdminLogPage() {
     api.get<Page<"events", AdminEvent>>(`/admin/events?offset=${offset}&limit=${PAGE}`).then(setPage)
       .catch((e) => { if (e instanceof ApiError && e.status === 403) setForbidden(true); else setError(e.message); });
   }, [offset]);
-  const lead = "Every change made to people's accounts: who did it, and when.";
+  const lead = "Every change made to people's accounts and to how they join: who did it, and when.";
   if (forbidden) return <AdminFrame title="Admin log" lead={lead}><NotAllowed /></AdminFrame>;
   const download = <a className="btn" href="/api/admin/events.csv" download><IconDownload />Download CSV</a>;
   return (
@@ -291,6 +310,205 @@ export function AdminLogPage() {
         </div>
       )}
       {page && <Pager page={page} noun="Admin log" onPage={setOffset} />}
+    </AdminFrame>
+  );
+}
+
+const DAYS = [1, 3, 7, 14, 30];
+type InviteRole = Invite["role"];
+type Made = { invite: Invite; link: string; email: "sent" | "failed" | "off"; email_error: string | null };
+
+/** Make an invite link for one address. The link is shown once, here; with email set up it is also sent. */
+function InviteDialog({ canEmail, onClose }: { canEmail: boolean; onClose: () => void }) {
+  const { user: me } = useApp();
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<InviteRole>("member");
+  const [days, setDays] = useState(7);
+  const [send, setSend] = useState(canEmail);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [made, setMade] = useState<Made | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      setMade(await api.post<Made>("/admin/invites", { email, role, days, send_email: canEmail && send }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (made) {
+    const who = made.invite.email;
+    const copy = async () => { await navigator.clipboard?.writeText(made.link).catch(() => {}); setCopied(true); };
+    return (
+      <Dialog title="Invite ready" onClose={onClose} actions={<button type="button" className="btn primary" onClick={onClose}>Done</button>}>
+        <div className="field">
+          <label htmlFor="invite-link">Invite link for {who}</label>
+          <div className="row-flex">
+            <input id="invite-link" className="input mono" readOnly value={made.link} onFocus={(e) => e.target.select()} />
+            <button type="button" className="btn" onClick={copy} data-autofocus>{copied ? "Copied" : "Copy link"}</button>
+          </div>
+        </div>
+        {made.email === "sent" && <p role="status">The link is on its way to {who}. You can also copy it and send it yourself.</p>}
+        {made.email === "failed" && (
+          <div className="banner" role="alert">Couldn't email the link. {made.email_error} The invite is ready: copy the link and send it yourself.</div>
+        )}
+        {made.email === "off" && <p>Copy the link and send it to {who}.</p>}
+        <p>It works once, until {fullDate(made.invite.expires_at)}, and won't be shown again.</p>
+      </Dialog>
+    );
+  }
+  return (
+    <Dialog title="Invite someone" onClose={onClose} actions={<>
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="submit" form="invite-form" className="btn primary" disabled={busy}>{busy ? "Creating invite…" : "Create invite"}</button>
+    </>}>
+      <form id="invite-form" className="stack" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="invite-email">Email</label>
+          <input id="invite-email" className="input" type="email" required maxLength={320} value={email} autoComplete="off"
+            onChange={(e) => setEmail(e.target.value)} data-autofocus />
+          <span className="hint">They sign up with this address and can't change it.</span>
+        </div>
+        {me.role === "owner" ? (
+          <div className="field">
+            <label htmlFor="invite-role">Role</label>
+            <select id="invite-role" className="input" value={role} onChange={(e) => setRole(e.target.value as InviteRole)}>
+              <option value="member">Member</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+        ) : <p>They join as a member. Only an owner can invite an admin.</p>}
+        <div className="field">
+          <label htmlFor="invite-days">Link works for</label>
+          <select id="invite-days" className="input" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {DAYS.map((d) => <option key={d} value={d}>{d === 1 ? "1 day" : `${d} days`}</option>)}
+          </select>
+        </div>
+        {canEmail && (
+          <div className="row-flex between">
+            <label htmlFor="invite-send">Email the link to them</label>
+            <Toggle id="invite-send" label="Email the link to them" checked={send} onChange={setSend} />
+          </div>
+        )}
+        {error && <div className="banner" role="alert">{error}</div>}
+      </form>
+    </Dialog>
+  );
+}
+
+function PendingInvites({ invites, onRevoke }: { invites: Invite[]; onRevoke: (i: Invite) => void }) {
+  return (
+    <section className="stack" aria-labelledby="pending-invites">
+      <h2 id="pending-invites">Pending invites</h2>
+      <div className="table-wrap">
+        <table className="table people">
+          <thead>
+            <tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Expires</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+          </thead>
+          <tbody>
+            {invites.map((i) => (
+              <tr key={i.id} aria-label={i.email}>
+                <td className="person"><span className="title">{i.email}</span>{i.invited_by && <span className="meta">Invited by {i.invited_by}</span>}</td>
+                <td className="role"><span className={`badge plain${i.role !== "member" ? " strong" : ""}`}>{ROLE_NAME[i.role]}</span></td>
+                <td className="when">
+                  <time dateTime={i.expires_at} title={fullDate(i.expires_at)}>{ago(i.expires_at)}</time>
+                  {i.emailed_at && <span className="badge plain">Emailed</span>}
+                </td>
+                <td className="actions">
+                  <button type="button" className="btn ghost" onClick={() => onRevoke(i)} aria-label={`Revoke the invite for ${i.email}`}>Revoke</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+const SIGNUP: Record<SigninSettings["signup"], string> = {
+  open: "Anyone who can open AI Chatbot Framework can create an account. List your company's email domains to limit sign-ups to your colleagues.",
+  domains: "People with an email address at one of these domains can create an account. Everyone else needs an invite.",
+  closed: "Sign-ups are turned off on this server (ACF_ALLOW_SIGNUP=false), so people join by invite only. The domains below apply once sign-ups are on.",
+};
+
+/** How people join: sign-up limited to the company's email domains, and whether invites can be emailed. */
+export function SigninPage() {
+  const [settings, setSettings] = useState<SigninSettings | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [domain, setDomain] = useState("");
+  const [error, setError] = useState("");
+  const [msg, setMsg] = useState("");
+  useEffect(() => {
+    api.get<SigninSettings>("/admin/signin").then(setSettings)
+      .catch((e) => { if (e instanceof ApiError && e.status === 403) setForbidden(true); else setError(e.message); });
+  }, []);
+  const save = async (domains: string[], done: string) => {
+    setError("");
+    setMsg("");
+    try {
+      setSettings(await api.put<SigninSettings>("/admin/signin", { allowed_domains: domains }));
+      setMsg(done);
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    }
+  };
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    const d = domain.trim().toLowerCase().replace(/^@/, "");
+    if (settings && (await save([...settings.allowed_domains, d], `Added ${d}.`))) setDomain("");
+  };
+  const lead = "How people join: by an invite from an admin, or by signing up with a company email address.";
+  if (forbidden) return <AdminFrame title="Sign-in" lead={lead}><NotAllowed /></AdminFrame>;
+  return (
+    <AdminFrame title="Sign-in" lead={lead}>
+      {error && <div className="banner" role="alert">{error}</div>}
+      {settings && (
+        <>
+          <section className="card signin" aria-labelledby="signup-domains">
+            <div className="row-flex between wrap">
+              <h2 id="signup-domains">Who can sign up</h2>
+              <span className="hint" role="status">{msg}</span>
+            </div>
+            <p className="hint" data-testid="signup-mode">{SIGNUP[settings.signup]}</p>
+            {settings.allowed_domains.length > 0 && (
+              <ul className="domain-list" aria-label="Allowed email domains">
+                {settings.allowed_domains.map((d) => (
+                  <li key={d}>
+                    <span className="mono">@{d}</span>
+                    <button type="button" className="btn ghost" aria-label={`Remove ${d}`}
+                      onClick={() => save(settings.allowed_domains.filter((x) => x !== d), `Removed ${d}.`)}>Remove</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <form className="field" onSubmit={add}>
+              <label htmlFor="new-domain">Add an email domain</label>
+              <div className="row-flex">
+                <input id="new-domain" className="input domain" placeholder="example.com" value={domain} maxLength={253}
+                  onChange={(e) => setDomain(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby="domain-hint" />
+                <button type="submit" className="btn" disabled={!domain.trim()}>Add</button>
+              </div>
+              <span className="hint" id="domain-hint">Exact domains only: example.com doesn't include eu.example.com. Invites work for any address.</span>
+            </form>
+          </section>
+          <section className="card signin" aria-labelledby="invite-emails">
+            <h2 id="invite-emails">Invite emails</h2>
+            <p className="hint" data-testid="invite-emails">{settings.email
+              ? "On. Admins can email an invite link from the server, or copy it instead."
+              : "Off. Admins copy each invite link and send it themselves. To email invites, set ACF_SMTP_HOST and ACF_SMTP_FROM on the server."}</p>
+          </section>
+        </>
+      )}
     </AdminFrame>
   );
 }

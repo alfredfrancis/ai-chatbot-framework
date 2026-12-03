@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 from collections.abc import Callable
 from datetime import timedelta
@@ -47,6 +48,47 @@ def verify_password(password: str, stored: str) -> bool:
         return False
     digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=2**14, r=8, p=1)
     return hmac.compare_digest(digest.hex(), digest_hex)
+
+
+EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def normal_email(raw: str) -> str | None:
+    """The address in lower case, or None when it isn't one (no spaces or line breaks: it goes in mail headers)."""
+    email = raw.strip().lower()
+    return email if EMAIL.fullmatch(email) else None
+
+
+# Who may create an account themselves (invites always work):
+# - "open": anyone (ACF_ALLOW_SIGNUP on, no domains listed);
+# - "domains": addresses whose domain is in organizations.settings.allowed_domains (ACF_ALLOW_SIGNUP on);
+# - "closed": no one (ACF_ALLOW_SIGNUP off), except the first account on an empty server.
+SignupMode = Literal["open", "domains", "closed"]
+
+
+def allowed_domains(db: Session) -> list[str]:
+    org = db.get(Organization, ORG_ID)
+    return list((org.settings or {}).get("allowed_domains") or []) if org else []
+
+
+def signup_mode(domains: list[str]) -> SignupMode:
+    if not config.settings.allow_signup:
+        return "closed"
+    return "domains" if domains else "open"
+
+
+def signup_refusal(db: Session, email: str) -> str | None:
+    """Why `email` may not sign up on its own, or None when it may. The first account on a server always may."""
+    if db.query(User.id).first() is None:
+        return None
+    domains = allowed_domains(db)
+    mode = signup_mode(domains)
+    if mode == "closed":
+        return "Sign-ups are closed on this server. Ask an admin for an invite."
+    if mode == "domains" and email.rsplit("@", 1)[1] not in domains:
+        listed = ", ".join(domains)
+        return f"Only email addresses at {listed} can sign up here. Ask an admin for an invite."
+    return None
 
 
 def ensure_org(db: Session) -> None:

@@ -14,6 +14,14 @@ export type AdminEvent = {
   target_user_id: number | null; target: string | null; target_name: string | null;
   details: Record<string, string>;
 };
+/** A pending invite as admins see it (never its link: that is shown once, when it is made). */
+export type Invite = {
+  id: number; email: string; role: "member" | "admin"; created_at: string; expires_at: string;
+  emailed_at: string | null; invited_by: string | null;
+};
+/** How people join: "open" (anyone), "domains" (addresses at allowed_domains), "closed" (invites only). */
+export type SignupMode = "open" | "domains" | "closed";
+export type SigninSettings = { signup: SignupMode; allowed_domains: string[]; email: boolean };
 export type Page<K extends string, T> = Record<K, T[]> & { total: number; offset: number; limit: number };
 export type FileEntry = { name: string; path: string; type: "dir" | "file"; size?: number; items?: number };
 export type Artifact = { path: string; name: string; kind: "uploaded" | "produced"; size: number; modified_at: string };

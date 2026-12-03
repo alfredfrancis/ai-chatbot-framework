@@ -853,6 +853,14 @@ ol.oui-steps { gap: var(--space-3); }
 .table .when { font-size: 14px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .table td.actions { width: 56px; text-align: right; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.domain-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.domain-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4); }
+.domain-list li + li { border-top: 1px solid var(--border); }
+.domain-list .mono { font-family: var(--font-mono); font-size: 15px; overflow-wrap: anywhere; }
+.input.domain { max-width: 360px; }
+.card.signin p { margin: 0; }
+/* The invite page's address comes from the invite: shown, not editable. */
+.auth-card .input[readonly] { background: var(--bg-raised); color: var(--text-muted); }
 /* Phones: each row is a block; people show name and the menu on the first line, role, status and last active below. */
 @media (max-width: 760px) {
   .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

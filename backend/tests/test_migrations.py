@@ -169,6 +169,43 @@ def test_0007_adds_the_organization_and_roles_and_keeps_every_row(dialect, tmp_p
     engine.dispose()
 
 
+@pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
+def test_0009_adds_invites_and_keeps_every_row(dialect, tmp_path, request):
+    """Expand only: a new table, whose token hash is unique, and nothing else changes."""
+    if dialect == "sqlite":
+        engine = sa.create_engine(f"sqlite:///{tmp_path / 'invites.db'}")
+        sa.event.listen(engine, "connect", lambda c, _: c.execute("PRAGMA foreign_keys=ON"))
+    else:
+        engine = sa.create_engine(request.getfixturevalue("empty_postgres"))
+    cfg = _config()
+    insert_invite = sa.text(
+        "INSERT INTO invites (token_hash, email, role, created_at, expires_at) "
+        "VALUES (:h, 'new@b.c', 'member', '2026-01-01', '2026-01-08')"
+    )
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0008")
+        conn.execute(
+            sa.text(
+                "INSERT INTO users (email, name, password_hash, created_at, llm_provider, llm_model, llm_effort, "
+                "llm_connections, llm_models, mcp_config) VALUES ('old@b.c', '', 'x', '2026-01-01', '', '', '', "
+                "'{}', '{}', '')"
+            )
+        )
+        command.upgrade(cfg, "0009")
+        assert conn.execute(sa.text("SELECT email, role FROM users")).all() == [("old@b.c", "member")]
+        conn.execute(insert_invite, {"h": "a" * 64})
+        assert conn.execute(sa.text("SELECT org_id, accepted_at, revoked_at FROM invites")).all() == [(1, None, None)]
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        conn.execute(insert_invite, {"h": "a" * 64})
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.downgrade(cfg, "0008")
+        assert "invites" not in sa.inspect(conn).get_table_names()
+        assert conn.execute(sa.text("SELECT email FROM users")).all() == [("old@b.c",)]
+    engine.dispose()
+
+
 def test_acf_migrate_refuses_to_run_without_the_key_that_encrypted_the_database(tmp_path, monkeypatch):
     """0005 decrypts and re-encrypts users' keys: without ACF_SECRET_KEY acf-migrate stops with a message
     instead of making a key of its own (a container or Job has no data folder to keep it in)."""

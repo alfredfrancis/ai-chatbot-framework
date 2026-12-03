@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type User } from "../api";
+import { api, type SignupMode, type User } from "../api";
 import { Lockup } from "../components/icons";
 
 export default function AuthPage({ onAuthed }: { onAuthed: (u: User) => void }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [signupAllowed, setSignupAllowed] = useState(true);
+  const [domains, setDomains] = useState<string[]>([]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -12,8 +13,9 @@ export default function AuthPage({ onAuthed }: { onAuthed: (u: User) => void }) 
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api.get<{ signup_allowed: boolean; has_users: boolean }>("/auth/config").then((c) => {
+    api.get<{ signup_allowed: boolean; has_users: boolean; signup: SignupMode; allowed_domains: string[] }>("/auth/config").then((c) => {
       setSignupAllowed(c.signup_allowed);
+      setDomains(c.signup === "domains" ? c.allowed_domains : []);
       if (!c.has_users) setMode("signup");
     });
   }, []);
@@ -48,7 +50,10 @@ export default function AuthPage({ onAuthed }: { onAuthed: (u: User) => void }) 
         <div className="field">
           <label htmlFor="email">Email</label>
           <input id="email" className="input" type="email" required value={email}
-            onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+            onChange={(e) => setEmail(e.target.value)} autoComplete="email" aria-describedby={mode === "signup" && domains.length ? "email-hint" : undefined} />
+          {mode === "signup" && domains.length > 0 && (
+            <span className="hint" id="email-hint">Use your email address at {domains.join(" or ")}.</span>
+          )}
         </div>
         <div className="field">
           <label htmlFor="password">Password</label>
@@ -61,6 +66,7 @@ export default function AuthPage({ onAuthed }: { onAuthed: (u: User) => void }) 
         <button className="btn primary lg" type="submit" disabled={busy}>
           {mode === "signup" ? "Create account" : "Sign in"}
         </button>
+        {!signupAllowed && <p className="hint">New here? Ask an admin for an invite link.</p>}
         {signupAllowed && (
           <button type="button" className="btn ghost" onClick={() => { setMode(mode === "login" ? "signup" : "login"); setError(""); }}>
             {mode === "login" ? "New here? Create an account" : "Already have an account? Sign in"}

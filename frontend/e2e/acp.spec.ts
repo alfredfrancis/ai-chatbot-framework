@@ -5,7 +5,7 @@ import { lastAssistant, nav, openSteps, say, shot, signUp } from "./helpers";
 
 const root = new URL("../..", import.meta.url).pathname;
 const py = process.env.PYTHON ?? `${root}.venv/bin/python`;
-const ACP_URL = "ws://127.0.0.1:8765/api/acp";
+const ACP_URL = `ws://127.0.0.1:${process.env.ACF_PORT ?? 8765}/api/acp`;
 
 /** A stdio ACP client, the way an editor runs an agent: `python -m acf.acp_bridge`. */
 function bridge(token: string) {

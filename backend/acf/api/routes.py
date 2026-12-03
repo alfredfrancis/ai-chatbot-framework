@@ -22,6 +22,8 @@ from acf import (
     artifacts,
     bus,
     config,
+    invites,
+    mailer,
     mcp_presets,
     models,
     oauth,
@@ -38,13 +40,17 @@ from acf.auth import (
     COOKIE,
     SESSION_DAYS,
     Role,
+    allowed_domains,
     create_acp_token,
     create_session,
     current_user,
     delete_session,
     hash_password,
+    normal_email,
     require_role,
     sign_out_everywhere,
+    signup_mode,
+    signup_refusal,
     verify_password,
 )
 from acf.db import AcpToken, Chat, Message, Project, Task, User, get_db, session_scope
@@ -127,18 +133,20 @@ async def ready(response: Response) -> dict:
 @router.get("/auth/config")
 def auth_config(db: Session = Depends(get_db, scope="function")) -> dict:
     has_users = db.query(User.id).first() is not None
-    return {"signup_allowed": config.settings.allow_signup or not has_users, "has_users": has_users}
+    domains = allowed_domains(db)
+    mode = signup_mode(domains) if has_users else "open"
+    return {"signup_allowed": mode != "closed", "has_users": has_users, "signup": mode, "allowed_domains": domains}
 
 
 @router.post("/auth/signup")
 def signup(body: Credentials, resp: Response, db: Session = Depends(get_db, scope="function")) -> dict:
-    email = body.email.strip().lower()
-    if "@" not in email:
+    email = normal_email(body.email)
+    if email is None:
         raise HTTPException(400, "Enter a valid email address")
     admin.lock(db)  # two first sign-ups at once: only one becomes the owner
     has_users = db.query(User.id).first() is not None
-    if has_users and not config.settings.allow_signup:
-        raise HTTPException(403, "Sign-ups are closed on this server")
+    if refusal := signup_refusal(db, email):
+        raise HTTPException(403, refusal)
     if db.query(User).filter_by(email=email).first():
         raise HTTPException(409, "An account with this email already exists")
     user = User(
@@ -211,6 +219,56 @@ async def change_password(body: PasswordChange, request: Request, user: User = D
     out = await anyio.to_thread.run_sync(change)
     await acp.sign_out(user.id)
     return {"user": out}
+
+
+# ------------------------------------------------------------------ invite links (see acf.invites)
+
+
+class InviteToken(BaseModel):
+    token: str = Field(min_length=1, max_length=100)
+
+
+class InviteAccept(InviteToken):
+    name: str = Field("", max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+
+
+def _address(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _invite_lookup(token: str) -> dict:
+    with session_scope() as db:
+        return invites.describe(db, invites.find(db, token))
+
+
+@router.post("/invites/lookup")
+async def invite_lookup(body: InviteToken, request: Request) -> dict:
+    """What the invite page shows: the address and role, or why the link no longer works. POST keeps the token
+    out of URLs."""
+    try:
+        return await invites.attempt(_address(request), body.token, lambda: _invite_lookup(body.token))
+    except admin.Refused as e:
+        raise _refused(e) from e
+
+
+def _invite_accept(body: InviteAccept) -> tuple[dict, str]:
+    with session_scope() as db:
+        user = invites.accept(db, body.token, body.name, body.password)
+        workspace.workspace_dir(user.id)
+        skills.seed(user.id)
+        return _user_dict(user), create_session(db, user)
+
+
+@router.post("/invites/accept")
+async def invite_accept(body: InviteAccept, request: Request, resp: Response) -> dict:
+    """Create the invited account (the invite's address and role; the person picks a name and password), signed in."""
+    try:
+        user, token = await invites.attempt(_address(request), body.token, lambda: _invite_accept(body))
+    except admin.Refused as e:
+        raise _refused(e) from e
+    _set_cookie(resp, token)
+    return {"user": user}
 
 
 # ------------------------------------------------------------------ projects (see acf.projects)
@@ -1085,12 +1143,16 @@ class DeleteUserIn(BaseModel):
     confirm: str = Field(max_length=320)  # the person's email, typed again
 
 
+def _refused(e: admin.Refused) -> HTTPException:
+    return HTTPException(e.status, e.message)
+
+
 async def _change(actor: User, user_id: int, fn: Callable[[Session, User, User], Any]) -> tuple[Any, dict]:
     """Run an admin change in a worker thread (it waits on the organization lock) and commit it."""
     try:
         return await anyio.to_thread.run_sync(admin.change, actor.id, user_id, fn)
     except admin.Refused as e:
-        raise HTTPException(e.status, e.message) from e
+        raise _refused(e) from e
 
 
 @router.get("/admin/users")
@@ -1167,3 +1229,70 @@ def admin_events_csv(actor: Admin, db: Session = Depends(get_db, scope="function
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="admin-log.csv"'},
     )
+
+
+class InviteIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    role: invites.InviteRole = "member"
+    days: int = Field(invites.DAYS, ge=1, le=invites.MAX_DAYS)
+    send_email: bool = False  # needs ACF_SMTP_HOST
+
+
+@router.get("/admin/invites")
+def admin_invites(actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+    """Pending invites, newest first, and whether invites can be emailed."""
+    return {"invites": invites.pending(db), "email": mailer.configured()}
+
+
+@router.post("/admin/invites")
+async def admin_invite(body: InviteIn, actor: Admin) -> dict:
+    """A single-use link for one address. The link is in this answer only. With send_email it is also emailed;
+    a failed email still leaves the invite (copy the link instead)."""
+    email = normal_email(body.email)
+    if email is None:
+        raise HTTPException(400, "Enter a valid email address")
+    if body.send_email and not mailer.configured():
+        raise HTTPException(400, "Email isn't set up on this server. Copy the link instead.")
+
+    def create() -> tuple[Any, str]:  # in a worker thread: it may wait on another change to the same invite
+        with session_scope() as db:
+            return invites.create(db, db.get(User, actor.id), email, body.role, body.days)
+
+    try:
+        inv, token = await anyio.to_thread.run_sync(create)  # committed: the invite exists whatever the email does
+    except admin.Refused as e:
+        raise _refused(e) from e
+    result = {"invite": invites.view(inv, {actor.id: actor.name or actor.email}), "link": invites.link(token)}
+    if not body.send_email:
+        return {**result, "email": "off", "email_error": None}
+    error = await invites.send(inv, token, actor)
+    return {**result, "email": "failed" if error else "sent", "email_error": error}
+
+
+@router.delete("/admin/invites/{invite_id}")
+def admin_revoke_invite(invite_id: int, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+    try:
+        invites.revoke(db, actor, invite_id)
+    except admin.Refused as e:
+        raise _refused(e) from e
+    return {"ok": True}
+
+
+class SigninIn(BaseModel):
+    allowed_domains: list[Annotated[str, Field(max_length=253)]] = Field(max_length=admin.MAX_DOMAINS)
+
+
+@router.get("/admin/signin")
+def admin_signin(actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+    """How people join: the sign-up mode (from ACF_ALLOW_SIGNUP and the domains), the domains, and whether
+    invites can be emailed."""
+    return admin.signin(db)
+
+
+@router.put("/admin/signin")
+def admin_set_signin(body: SigninIn, actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+    try:
+        admin.set_allowed_domains(db, actor, body.allowed_domains)
+    except admin.Refused as e:
+        raise _refused(e) from e
+    return admin.signin(db)

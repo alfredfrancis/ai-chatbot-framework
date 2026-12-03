@@ -32,6 +32,7 @@ export ACF_MCP_PRESETS_FILE="$ROOT/frontend/e2e/presets.json"
 export ACF_SECRET_KEY="${ACF_SECRET_KEY:-e2e-secret-key-that-is-long-enough-0000}"
 cd "$ROOT/backend"
 PORT="${ACF_PORT:-8765}"
+export ACF_PUBLIC_URL="http://127.0.0.1:$PORT"  # invite links point here
 # E2E_REPLICAS=2 (or more): that many app processes sharing run state through Redis, behind a round-robin
 # proxy on $PORT, so every page load, request and chat connection may land on a different one.
 REPLICAS="${E2E_REPLICAS:-1}"

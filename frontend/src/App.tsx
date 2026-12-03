@@ -7,8 +7,9 @@ import {
 } from "./components/icons";
 import AppPage from "./pages/AppView";
 import AppsPage, { CREATE_APP_PROMPT } from "./pages/Apps";
-import { AdminLogPage, PeoplePage } from "./pages/Admin";
+import { AdminLogPage, PeoplePage, SigninPage } from "./pages/Admin";
 import AuthPage, { ChangePasswordPage } from "./pages/Auth";
+import InvitePage from "./pages/Invite";
 import ChatPage from "./pages/Chat";
 import ConnectionsPage from "./pages/Connections";
 import FilesPage from "./pages/Files";
@@ -264,6 +265,8 @@ function Offline({ onRetry }: { onRetry: () => void }) {
 export default function App() {
   // undefined: loading; null: signed out; "offline": the server couldn't be reached at all.
   const [user, setUser] = useState<User | null | "offline" | undefined>(undefined);
+  // An invite link (/invite#token) shows its own page, signed in or not, until the account is made.
+  const [invite, setInvite] = useState(() => window.location.pathname === "/invite");
   const load = useCallback(() => {
     api.get<{ user: User }>("/auth/me").then((r) => setUser(r.user))
       .catch((e) => setUser(e instanceof ApiError ? null : "offline"));
@@ -271,6 +274,10 @@ export default function App() {
   useEffect(load, [load]);
   if (user === undefined) return null;
   if (user === "offline") return <Offline onRetry={() => { setUser(undefined); load(); }} />;
+  if (invite) {
+    const joined = (u: User) => { window.history.replaceState(null, "", "/"); setInvite(false); setUser(u); };
+    return <InvitePage user={user} onDone={joined} onSignOut={() => setUser(null)} />;
+  }
   if (user?.must_change_password) return <ChangePasswordPage user={user} onDone={setUser} onSignOut={() => setUser(null)} />;
   return (
     <BrowserRouter>
@@ -294,6 +301,7 @@ export default function App() {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/admin" element={<Navigate to="/admin/people" replace />} />
               <Route path="/admin/people" element={<PeoplePage />} />
+              <Route path="/admin/sign-in" element={<SigninPage />} />
               <Route path="/admin/log" element={<AdminLogPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>

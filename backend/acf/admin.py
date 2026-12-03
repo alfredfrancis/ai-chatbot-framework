@@ -16,6 +16,7 @@ import csv
 import io
 import logging
 import os
+import re
 import secrets
 import shutil
 from collections.abc import Callable
@@ -27,12 +28,23 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from acf import workspace
-from acf.auth import Role, hash_password, rank, sign_out_everywhere
+from acf.auth import Role, allowed_domains, hash_password, rank, sign_out_everywhere, signup_mode
 from acf.db import ORG_ID, AcpToken, AdminEvent, Organization, User, session_scope, utcnow
 
 log = logging.getLogger("acf.admin")
 
-Action = Literal["role_changed", "deactivated", "reactivated", "password_reset", "signed_out", "deleted"]
+Action = Literal[
+    "role_changed",
+    "deactivated",
+    "reactivated",
+    "password_reset",
+    "signed_out",
+    "deleted",
+    "invite_created",
+    "invite_revoked",
+    "invite_accepted",
+    "signup_domains_changed",
+]
 
 
 class Refused(Exception):
@@ -122,14 +134,20 @@ def _keep_an_owner(db: Session, target: User) -> None:
         raise Refused(409, "This is the only owner. Make someone else an owner first.")
 
 
-def record(db: Session, actor: User | None, action: Action, target: User | None, **details: Any) -> None:
+def record(db: Session, actor: User | None, action: Action, target: User | str | None, **details: Any) -> None:
+    """`target` is the account changed, or the email address of someone without one (an invite)."""
+    account = target if isinstance(target, User) else None
     db.add(
         AdminEvent(
             org_id=ORG_ID,
             actor_id=actor.id if actor else None,
             action=action,
-            target_user_id=target.id if target else None,
-            details={"actor": actor.email if actor else None, "target": target.email if target else None, **details},
+            target_user_id=account.id if account else None,
+            details={
+                "actor": actor.email if actor else None,
+                "target": account.email if account else target,
+                **details,
+            },
         )
     )
 
@@ -199,6 +217,39 @@ def delete(db: Session, actor: User, target: User, confirm: str) -> None:
     _keep_an_owner(db, target)
     record(db, actor, "deleted", target, name=target.name)
     db.delete(target)
+
+
+# ------------------------------------------------------------------ sign-in settings
+
+# A domain name in lower case: dot-separated labels of letters, digits and inner hyphens (punycode for others).
+DOMAIN = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]")
+MAX_DOMAINS = 50  # the API takes no more
+
+
+def signin(db: Session) -> dict[str, Any]:
+    from acf import mailer
+
+    domains = allowed_domains(db)
+    return {"signup": signup_mode(domains), "allowed_domains": domains, "email": mailer.configured()}
+
+
+def set_allowed_domains(db: Session, actor: User, raw: list[str]) -> None:
+    """Exact domains only (no wildcards): "acme.com" lets a@acme.com sign up, not a@eu.acme.com."""
+    domains: list[str] = []
+    for item in raw:
+        d = item.strip().lower().removeprefix("@")
+        if not DOMAIN.fullmatch(d):
+            raise Refused(400, f"“{item.strip()[:100]}” isn't a domain. Enter one like example.com.")
+        if d not in domains:
+            domains.append(d)
+    lock(db)
+    org = db.get(Organization, ORG_ID)
+    assert org is not None
+    before = allowed_domains(db)
+    if before == domains:
+        return
+    org.settings = {**(org.settings or {}), "allowed_domains": domains}  # a new dict: JSON columns track assignment
+    record(db, actor, "signup_domains_changed", None, **{"from": ", ".join(before), "to": ", ".join(domains)})
 
 
 # ------------------------------------------------------------------ effects (after the change is committed)

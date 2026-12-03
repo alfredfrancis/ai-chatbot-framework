@@ -11,6 +11,7 @@ work is in flight, so any process can serve any request:
 - **Locks** and **jobs**: short-lived names held by this process (a scheduled task's run, a review,
   creating a sandbox, background commands).
 - **Use**: when each user's sandbox was last used (`touch` / `last_used`), so any process can stop idle ones.
+- **Hits**: counters in fixed time windows (`hits`), for rate limits that hold across processes.
 
 Adapters: `LocalBus` (in memory; one process, the default) and `RedisBus` (ACF_REDIS_URL; any number
 of processes). Held leases, locks and jobs expire `bus_ttl` seconds after their process stops
@@ -118,6 +119,7 @@ class LocalBus:
         self._jobs: dict[str, int] = {}
         self._used: dict[int, float] = {}
         self._seen: dict[str, tuple[float, float]] = {}  # name -> (first seen, forget after), monotonic seconds
+        self._hits: dict[str, tuple[int, float]] = {}  # name -> (count, window ends), monotonic seconds
 
     async def start(self) -> None:
         pass
@@ -246,6 +248,19 @@ class LocalBus:
         for name in names:
             self._seen.pop(name, None)
 
+    # -- hits: rate limits
+    async def hits(self, name: str, window: float, add: int = 1) -> int:
+        """Count `add` hits of `name` (0 only reads) and return the count in its window: a window starts at the
+        first hit and lasts `window` seconds, by one clock (Redis's, for RedisBus)."""
+        now = time.monotonic()
+        if len(self._hits) > 10_000:  # every address and token that tried: drop the windows that are over
+            self._hits = {k: v for k, v in self._hits.items() if v[1] > now}
+        count, ends = self._hits.get(name, (0, 0.0))
+        if ends <= now:
+            count, ends = 0, now + window
+        self._hits[name] = (count + add, ends)
+        return count + add
+
 
 # Compare-and-set helpers: only the holder may refresh or drop a key.
 _REFRESH = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) end return 0"
@@ -255,6 +270,12 @@ _RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del
 _SIGHT = (
     "redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[1]) "
     "return tonumber(redis.call('get', KEYS[1])) - redis.call('pttl', KEYS[1])"
+)
+# A hit counter whose window starts with its first hit (the key then gets its expiry).
+_HIT = (
+    "local n = redis.call('incrby', KEYS[1], ARGV[1]) "
+    "if redis.call('pttl', KEYS[1]) < 0 then redis.call('pexpire', KEYS[1], ARGV[2]) end "
+    "return n"
 )
 
 
@@ -280,6 +301,7 @@ class RedisBus(LocalBus):
         self._refresh = self.r.register_script(_REFRESH)
         self._release = self.r.register_script(_RELEASE)
         self._sight = self.r.register_script(_SIGHT)
+        self._hit = self.r.register_script(_HIT)
         self._held: dict[str, str] = {}  # key -> value, refreshed while this process lives
         self._out: deque[tuple[str, dict[str, Any]]] = deque()
         self._wake = asyncio.Event()
@@ -540,6 +562,9 @@ class RedisBus(LocalBus):
         keys = [self.k("sighting", n) for n in names]
         if keys:
             await self.r.delete(*keys)
+
+    async def hits(self, name: str, window: float, add: int = 1) -> int:
+        return int(await self._hit(keys=[self.k("hits", name)], args=[add, max(1, int(window * 1000))]))
 
 
 _bus: LocalBus | None = None

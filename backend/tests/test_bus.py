@@ -346,3 +346,20 @@ async def test_a_sighting_counts_from_the_first_until_forgotten(kind, request):
         assert 0.25 <= await b.seen_for("free:task:1", ttl=60) < 1
         await b.forget(["free:task:1", "free:task:2"])
         assert await a.seen_for("free:task:1", ttl=60) < 0.1
+
+
+@pytest.mark.parametrize("kind", ["local", "redis"])
+async def test_hits_count_in_a_window_every_process_shares(kind, request):
+    """Rate limits: what one process counts, the others see; the count starts again once its window is over."""
+    async with contextlib.AsyncExitStack() as stack:
+        if kind == "local":
+            a = b = bus.LocalBus()
+        else:
+            a, b = await stack.enter_async_context(two_buses(request.getfixturevalue("redis_url")))
+        assert await a.hits("tries:x", window=0.5) == 1
+        assert await b.hits("tries:x", window=0.5) == 2
+        assert await b.hits("tries:x", window=0.5, add=0) == 2  # reading doesn't count
+        assert await a.hits("tries:y", window=0.5, add=0) == 0
+        await asyncio.sleep(0.7)
+        assert await b.hits("tries:x", window=0.5, add=0) == 0
+        assert await a.hits("tries:x", window=0.5) == 1
