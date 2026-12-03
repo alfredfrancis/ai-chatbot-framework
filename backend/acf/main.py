@@ -20,6 +20,7 @@ from acf.api.routes import router
 
 logs.configure()
 access_log = logging.getLogger("acf.access")
+TELEMETRY_TIMEOUT = 5.0  # seconds to flush telemetry on shutdown, even with the collector down
 
 
 @asynccontextmanager
@@ -45,7 +46,7 @@ async def lifespan(app: FastAPI):
     # Scaling in or restarting: finish (or stop) this process's agents, then free its chats and locks.
     await agent.shutdown(config.settings.shutdown_grace)
     await bus.current().close()
-    await asyncio.to_thread(telemetry.shutdown, 5.0)  # bounded, even with the collector down
+    await asyncio.to_thread(telemetry.shutdown, TELEMETRY_TIMEOUT)
 
 
 # Workspace files are the user's (or the agent's) content: never run them as part of the app.

@@ -33,6 +33,7 @@ from acf import config
 
 log = logging.getLogger("acf.bus")
 FEED_KEEP = 300  # seconds a finished run's events stay readable (late subscribers, slow tails)
+BUS_CLOSE_TIMEOUT = 5.0  # seconds close() waits for Redis on shutdown; what it can't release expires with the TTL
 LOST = "The server running this chat stopped before the agent finished. Send your message again to continue."
 
 # Signal handlers by op, shared by every bus instance (tests swap the bus; handlers stay registered).
@@ -305,6 +306,12 @@ class RedisBus(LocalBus):
         await self.r.ping()
 
     async def close(self) -> None:
+        try:
+            await asyncio.wait_for(self._close(), BUS_CLOSE_TIMEOUT)
+        except TimeoutError:
+            log.warning("Redis didn't answer within %s s: closed the bus without releasing its keys", BUS_CLOSE_TIMEOUT)
+
+    async def _close(self) -> None:
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
