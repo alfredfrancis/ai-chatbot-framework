@@ -375,8 +375,9 @@ People join a server in one of two ways:
 | `true` | none | Anyone, as before |
 
 Trying invite links is rate limited per link and, for links that don't work, per client address, shared by
-every app process through the bus. Behind a reverse proxy, set uvicorn's `FORWARDED_ALLOW_IPS` to the proxy's
-address so the limit sees each client's own address; otherwise everyone shares the proxy's. Invites, revokes,
+every app process through the bus. Behind a reverse proxy, uvicorn's `FORWARDED_ALLOW_IPS` must name the proxy's
+address so the limit sees each client's own address; otherwise everyone shares the proxy's. `docker-compose.yml`
+and the Helm chart (`trustedProxies`) set it to `*`, as only Caddy or the ingress reaches the app. Invites, revokes,
 accepted invites and changes to the domains are in the admin log.
 
 ### Models

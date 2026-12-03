@@ -94,6 +94,8 @@ spec:
               value: {{ $s.graceSeconds | quote }}
             - name: ACF_LOG_FORMAT
               value: {{ .Values.logFormat | quote }}
+            - name: FORWARDED_ALLOW_IPS
+              value: {{ .Values.trustedProxies | quote }}
             - name: ACF_LLM_PROVIDER
               value: {{ .Values.llm.provider | quote }}
             - name: ACF_LLM_MODEL

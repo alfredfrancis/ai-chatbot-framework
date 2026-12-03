@@ -27,7 +27,14 @@ INLINE = {
     "publicUrl": "https://acf.example.com",
 }
 PROD = CHART / "ci" / "prod-values.yaml"
-SECRET_VARS = {"ACF_SECRET_KEY", "ACF_LLM_API_KEY", "ACF_DB_URL", "ACF_REDIS_URL", "ACF_ADMIN_PASSWORD"}
+SECRET_VARS = {
+    "ACF_SECRET_KEY",
+    "ACF_LLM_API_KEY",
+    "ACF_DB_URL",
+    "ACF_REDIS_URL",
+    "ACF_ADMIN_PASSWORD",
+    "ACF_SMTP_PASSWORD",
+}
 
 
 def render(
@@ -265,6 +272,8 @@ INJECTED = "X\n            - name: ACF_SANDBOX\n              value: local\n    
         ),
         ({"extraEnv": [{"name": "ACF_ADMIN_PASSWORD", "value": "hunter22"}]}, "ACF_ADMIN_PASSWORD is a secret"),
         ({"env": {"ACF_ADMIN_PASSWORD": "hunter22"}}, "ACF_ADMIN_PASSWORD is a secret"),
+        ({"env": {"ACF_SMTP_PASSWORD": "hunter22"}}, "ACF_SMTP_PASSWORD is a secret"),
+        ({"env": {"FORWARDED_ALLOW_IPS": "1.2.3.4"}}, "the chart sets FORWARDED_ALLOW_IPS itself"),
     ],
     ids=[
         "otel-newline",
@@ -274,6 +283,8 @@ INJECTED = "X\n            - name: ACF_SANDBOX\n              value: local\n    
         "extra-managed-ref",
         "extra-plain-secret",
         "env-secret",
+        "env-smtp-secret",
+        "env-managed-proxy",
     ],
 )
 def test_env_names_cant_inject_or_override_settings(tmp_path, values, message):
@@ -292,6 +303,7 @@ def test_env_otel_and_extra_env_reach_the_app_by_name(tmp_path):
     assert app["OTEL_SERVICE_NAME"]["value"] == "acf"
     assert app["ACF_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"] == {"name": "admin", "key": "pw"}
     assert app["ACF_SANDBOX"]["value"] == "kubernetes"
+    assert app["FORWARDED_ALLOW_IPS"]["value"] == "*"  # the ingress's X-Forwarded-For names each client
 
 
 def checksum(rendered: list[dict]) -> str:
