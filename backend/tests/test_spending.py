@@ -11,7 +11,7 @@ from langchain_openai.chat_models.base import _create_usage_metadata
 from sqlalchemy import delete, inspect, select
 
 from acf import config, models, prices, usage
-from acf.db import ModelPrice, UsageEvent, session_scope
+from acf.db import ORG_ID, ModelPrice, Organization, UsageEvent, session_scope
 from acf.llm import LLMConfig
 from acf.models import LongPrice, Price
 from acf.prices import Tokens, cost_micros
@@ -386,6 +386,20 @@ def test_months_follow_the_company_timezone(monkeypatch):
     assert (start, end) == (datetime(2026, 11, 1, 4, 0), datetime(2026, 12, 1, 5, 0))
 
 
+def test_the_company_timezone_comes_from_the_organization(acf_env):
+    with session_scope() as db:
+        db.get(Organization, ORG_ID).timezone = "America/New_York"
+    try:
+        start, _ = usage.month(datetime(2026, 12, 1, 3, 0))
+        assert start == datetime(2026, 11, 1, 4, 0)
+        with session_scope() as db:
+            db.get(Organization, ORG_ID).timezone = "Not/AZone"
+        assert usage.org_timezone() == UTC  # an unknown name falls back, it doesn't break billing
+    finally:
+        with session_scope() as db:
+            db.get(Organization, ORG_ID).timezone = "UTC"
+
+
 def _event(user_id: int, at: datetime, cost: int, billed: bool = True, org_id: int = 1) -> UsageEvent:
     row = dict(user_id=user_id, org_id=org_id, at=at, cost_micros=cost, billed=billed)
     return UsageEvent(source="chat", provider="anthropic", model="m", **row)
@@ -394,6 +408,9 @@ def _event(user_id: int, at: datetime, cost: int, billed: bool = True, org_id: i
 def test_month_spend_sums_billed_calls_inside_the_month(user):
     me, other = user["id"], user["id"] + 100_000
     with session_scope() as db:
+        if db.get(Organization, 2) is None:
+            db.add(Organization(id=2, name="Another company"))  # its spend must not count in this one's total
+            db.flush()
         db.add_all(
             [
                 _event(me, datetime(2001, 1, 31, 23, 59, 59), 1),  # the month before

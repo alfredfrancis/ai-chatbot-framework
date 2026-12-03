@@ -15,10 +15,11 @@ import asyncio
 import logging
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, select
 
-from acf.db import UsageEvent, session_scope
+from acf.db import ORG_ID, Organization, UsageEvent, session_scope
 from acf.prices import Tokens, cost_micros, fallback_price, price_for
 
 if TYPE_CHECKING:
@@ -129,8 +130,15 @@ async def record(cfg: LLMConfig, purpose: Purpose, tokens: Tokens, estimated: bo
 
 
 def org_timezone() -> tzinfo:
-    """The company's timezone, which months are counted in. UTC until organizations have one."""
-    return UTC
+    """The company's timezone (organizations.timezone, an IANA name), which months are counted in. UTC when
+    it is unset or not a timezone this system knows."""
+    with session_scope() as db:
+        name = db.scalar(select(Organization.timezone).where(Organization.id == ORG_ID))
+    try:
+        return ZoneInfo(name) if name else UTC
+    except (ZoneInfoNotFoundError, ValueError):
+        log.warning("organization timezone %r is unknown; counting months in UTC", name)
+        return UTC
 
 
 def month(now: datetime) -> tuple[datetime, datetime]:
