@@ -316,6 +316,24 @@ async def test_calls_work_again_once_redis_drops_its_connections(redis_url):
         assert [i["text"] for i in await a.take(8)] == ["before", "after"]
 
 
+async def test_close_gives_up_on_a_redis_that_hangs(redis_url, monkeypatch):
+    """A stopping app process closes the bus last, inside its pod's grace period: a Redis that doesn't answer
+    must not hold it there. What it held expires with the TTL instead."""
+    monkeypatch.setattr(bus, "BUS_CLOSE_TIMEOUT", 0.5)
+    pause = 3.0
+    async with two_buses(redis_url) as (a, _):
+        assert await a.claim(9, "run-a")
+        await a.push(9, {"kind": "text", "text": "unsent"})
+        with redis.Redis.from_url(redis_url) as admin:
+            admin.client_pause(int(pause * 1000), all=True)
+        clock = asyncio.get_running_loop().time
+        started = clock()
+        await a.close()
+        took = clock() - started
+        await asyncio.sleep(pause - took + 0.2)  # Redis answers again: the later tests share it
+    assert took < bus.BUS_CLOSE_TIMEOUT + 0.5, took
+
+
 @pytest.mark.parametrize("kind", ["local", "redis"])
 async def test_a_sighting_counts_from_the_first_until_forgotten(kind, request):
     async with contextlib.AsyncExitStack() as stack:

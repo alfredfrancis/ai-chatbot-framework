@@ -74,9 +74,31 @@ def parse_frontmatter(text: str) -> dict:
 
 
 def skills_root(user_id: int) -> Path:
-    root = workspace.workspace_dir(user_id) / SKILLS_DIR
+    """The user's skills/ folder. SkillError when it is a link that leads outside the workspace."""
+    root = workspace.inside(user_id, SKILLS_DIR)
+    if root is None:
+        raise SkillError("The skills folder is a link to somewhere outside your workspace")
     root.mkdir(exist_ok=True)
     return root
+
+
+def _skill_files(user_id: int, root: Path) -> list[tuple[Path, Path]]:
+    """(folder, SKILL.md to read) for each skill in `root`; the folder is as found (it may be a link), the
+    SKILL.md resolved. A skill whose folder or SKILL.md leads outside the workspace is left out."""
+    out = []
+    for md in sorted(root.glob("*/SKILL.md")):
+        real = workspace.inside(user_id, f"{SKILLS_DIR}/{md.parent.name}/SKILL.md")
+        if real is not None and real.is_file():
+            out.append((md.parent, real))
+    return out
+
+
+def _clear(path: Path) -> None:
+    """Remove what is at `path`: a link itself (never what it points to), or a folder."""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
 
 
 def _state(user_id: int) -> dict:
@@ -88,7 +110,10 @@ def _state(user_id: int) -> dict:
 
 
 def _save_state(user_id: int, data: dict) -> None:
-    workspace.write_file(user_id, STATE_FILE, json.dumps(data, indent=1, sort_keys=True))
+    try:
+        workspace.write_file(user_id, STATE_FILE, json.dumps(data, indent=1, sort_keys=True))
+    except ValueError:  # .acf/ is a link to somewhere outside the workspace
+        log.warning("user %s: could not save %s", user_id, STATE_FILE)
 
 
 # A message can call a skill by name: "/pdf turn this into a report". The message is stored with one line
@@ -124,14 +149,17 @@ def builtin_names() -> list[str]:
 
 def seed(user_id: int) -> None:
     """Copy each built-in skill into the workspace once (a skill the user deleted stays deleted)."""
+    try:
+        root = skills_root(user_id)
+    except SkillError:
+        return
     state = _state(user_id)
     seeded = set(state.get("seeded", []))
-    root = skills_root(user_id)
     added = False
     for name in builtin_names():
         if name in seeded:
             continue
-        if not (root / name).exists():
+        if not (root / name).is_symlink() and not (root / name).exists():
             shutil.copytree(BUILTIN / name, root / name)
         seeded.add(name)
         added = True
@@ -160,12 +188,15 @@ def archive_stale(user_id: int, now: float | None = None) -> list[str]:
     if days <= 0:
         return []
     now = time.time() if now is None else now
+    try:
+        root = skills_root(user_id)
+    except SkillError:
+        return []
     state = _state(user_id)
     used: dict = state.setdefault("used", {})
-    root = skills_root(user_id)
     moved, changed = [], False
-    for md in sorted(root.glob("*/SKILL.md")):
-        name = md.parent.name
+    for folder, md in _skill_files(user_id, root):
+        name = folder.name
         if name not in used:
             used[name], changed = int(now), True
             continue
@@ -177,7 +208,7 @@ def archive_stale(user_id: int, now: float | None = None) -> list[str]:
         if dest.exists():
             dest = root / ARCHIVE_DIR / f"{name}-{int(now)}"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        md.parent.rename(dest)
+        folder.rename(dest)  # a link moves as a link
         used.pop(name)
         moved.append(name)
         changed = True
@@ -189,16 +220,19 @@ def archive_stale(user_id: int, now: float | None = None) -> list[str]:
 
 
 def list_skills(user_id: int) -> list[Skill]:
-    root = skills_root(user_id)
+    try:
+        root = skills_root(user_id)
+    except SkillError:
+        return []
     builtin = set(builtin_names())
     out = []
-    for md in sorted(root.glob("*/SKILL.md")):
+    for folder, md in _skill_files(user_id, root):
         meta = parse_frontmatter(md.read_text(errors="replace"))
-        name = str(meta.get("name") or md.parent.name)
+        name = str(meta.get("name") or folder.name)
         desc = " ".join(str(meta.get("description") or "").split())
         files = sum(1 for p in md.parent.rglob("*") if p.is_file())
-        path = f"{SKILLS_DIR}/{md.parent.name}/SKILL.md"
-        out.append(Skill(name=name, description=desc, path=path, files=files, builtin=md.parent.name in builtin))
+        path = f"{SKILLS_DIR}/{folder.name}/SKILL.md"
+        out.append(Skill(name=name, description=desc, path=path, files=files, builtin=folder.name in builtin))
     return out
 
 
@@ -224,8 +258,7 @@ def install(user_id: int, filename: str, data: bytes) -> Skill:
         text = data.decode("utf-8", errors="replace")
         name = _validate_skill_md(text, Path(filename).stem)
         dest = root / name
-        if dest.exists():
-            shutil.rmtree(dest)
+        _clear(dest)
         dest.mkdir(parents=True)
         (dest / "SKILL.md").write_text(text)
     elif lower.endswith((".zip", ".skill")):
@@ -246,8 +279,7 @@ def install(user_id: int, filename: str, data: bytes) -> Skill:
         name = _validate_skill_md(text, base.name or Path(filename).stem)
         dest = root / name
         staging = root / f".installing-{name}"
-        if staging.exists():
-            shutil.rmtree(staging)
+        _clear(staging)
         staging.mkdir()
         total = 0
         for n in names:
@@ -271,8 +303,7 @@ def install(user_id: int, filename: str, data: bytes) -> Skill:
             out = staging / rel
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(content)
-        if dest.exists():
-            shutil.rmtree(dest)
+        _clear(dest)
         staging.rename(dest)
     else:
         raise SkillError("Upload a .zip or .skill archive, or a SKILL.md file")
@@ -285,4 +316,4 @@ def remove(user_id: int, name: str) -> None:
     target = skills_root(user_id) / name
     if not target.is_dir():
         raise SkillError("No such skill")
-    shutil.rmtree(target)
+    _clear(target)

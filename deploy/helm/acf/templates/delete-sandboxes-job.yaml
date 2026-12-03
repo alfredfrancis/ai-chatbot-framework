@@ -1,0 +1,149 @@
+{{- /*
+Sandbox pods are the app's, not the release's: `helm uninstall` would leave them running once their
+NetworkPolicies are gone. This pre-delete hook scales the app to 0, takes away the app's right to make pods (its
+RoleBinding, which Helm would delete next anyway) and waits for the app pods to stop, so that nothing starts
+another sandbox, then deletes the sandbox pods. Helm deletes the release's objects after pre-delete hooks.
+
+The hook brings its own ServiceAccount, Role and RoleBinding (hooks too, made before the Job), so it doesn't
+depend on any release object: after a first install whose migrate Job failed, there are none, and a hook
+running as the app's ServiceAccount could never start. They have fixed names, because the access admission
+policy (deploy/kubernetes/admission-policy.yaml) names this ServiceAccount: it may delete only sandbox pods.
+The NetworkPolicies are kept (helm.sh/resource-policy) in case this fails.
+*/ -}}
+{{- $app := include "acf.fullname" . -}}
+{{- $appPods := printf "app.kubernetes.io/name=%s,app.kubernetes.io/instance=%s,app.kubernetes.io/component=app" .Chart.Name .Release.Name -}}
+{{- $ns := .Release.Namespace -}}
+{{- $wait := add (include "acf.terminationGrace" . | int) 30 -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: acf-delete-sandboxes
+  labels:
+    {{- include "acf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: delete-sandboxes
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: acf-delete-sandboxes
+  labels:
+    {{- include "acf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: delete-sandboxes
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: [{{ $app | quote }}]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: [{{ $app | quote }}]
+    verbs: ["patch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    resourceNames: ["acf-sandboxes"]
+    verbs: ["delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: acf-delete-sandboxes
+  labels:
+    {{- include "acf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: delete-sandboxes
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: acf-delete-sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: acf-delete-sandboxes
+    namespace: {{ $ns }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "acf.suffixedName" (dict "root" . "suffix" "delete-sandboxes") }}
+  labels:
+    {{- include "acf.labels" . | nindent 4 }}
+    app.kubernetes.io/component: delete-sandboxes
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  # Waiting for the app pods, then up to 60 seconds deleting sandbox pods.
+  activeDeadlineSeconds: {{ add $wait 100 }}
+  template:
+    metadata:
+      labels:
+        {{- include "acf.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: delete-sandboxes
+    spec:
+      serviceAccountName: acf-delete-sandboxes
+      automountServiceAccountToken: true
+      restartPolicy: Never
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "acf.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: delete-sandboxes
+          image: {{ include "acf.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # No --request-timeout: with it, kubectl skips the in-cluster config and calls localhost:8080.
+          # The Deployment is missing when the first install failed before it was made.
+          command:
+            - sh
+            - -ec
+            - |
+              if [ -n "$(kubectl get deployment {{ $app }} --namespace={{ $ns }} --ignore-not-found --output=name)" ]; then
+                kubectl scale deployment/{{ $app }} --namespace={{ $ns }} --replicas=0
+              fi
+              kubectl delete rolebinding acf-sandboxes --namespace={{ $ns }} --ignore-not-found
+              kubectl wait pod --for=delete --selector={{ $appPods }} --namespace={{ $ns }} --timeout={{ $wait }}s
+              kubectl delete pod --selector=acf.sandbox=1 --namespace={{ $ns }} --wait --ignore-not-found --timeout=60s
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            {{- include "acf.containerSecurityContext" . | trim | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

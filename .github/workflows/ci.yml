@@ -142,3 +142,96 @@ jobs:
           docker run --rm --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
             -e HOME=/tmp/home acf-sandbox:latest sh -c \
             'agent-browser open "data:text/html,<title>acf-ok</title>" && agent-browser eval document.title | grep acf-ok && agent-browser close'
+
+  # ACF_SANDBOX=kubernetes, the guardrails of deploy/kubernetes and the Helm chart on a real cluster: kind, whose
+  # kindnet enforces NetworkPolicies. The tests and smoke.py use hostPath volumes, so /opt/acf-k3-data is the same
+  # directory on the runner and in the node.
+  kubernetes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.17.3
+      - name: Install
+        run: pip install -e "backend[dev]"
+      - name: Lint the chart
+        run: |
+          helm lint --strict deploy/helm/acf -f deploy/helm/acf/ci/smoke-values.yaml
+          helm lint --strict deploy/helm/acf -f deploy/helm/acf/ci/prod-values.yaml
+      - name: Chart tests (helm template)
+        working-directory: backend
+        run: pytest -q tests/test_helm_chart.py
+      - name: Cluster config
+        run: |
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/acf-k3-data/tests
+          cat > "$RUNNER_TEMP/kind.yaml" <<EOF
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          networking:
+            disableDefaultCNI: true # Calico below: it enforces NetworkPolicy from a pod's first packet
+            podSubnet: 192.168.0.0/16
+          nodes:
+            - role: control-plane
+              extraMounts:
+                - hostPath: /opt/acf-k3-data
+                  containerPath: /opt/acf-k3-data
+          EOF
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.33.0 # its default node image: kindest/node:v1.37.0
+          kubectl_version: v1.37.1
+          cluster_name: acf
+          config: ${{ runner.temp }}/kind.yaml
+          wait: 0s # no CNI yet: the node is Ready once Calico runs
+      # kindnet (kind's default CNI) let a just-started sandbox reach the API server, the node and metadata in one
+      # of two runs, before its policies took effect. Calico drops a pod's traffic until its policy is in place.
+      - name: Install Calico
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.30.2/manifests/calico.yaml
+          kubectl -n kube-system rollout status daemonset/calico-node --timeout=300s
+          kubectl wait --for=condition=Ready nodes --all --timeout=300s
+          kubectl -n kube-system rollout status deployment/coredns --timeout=300s
+      - name: Kubernetes sandbox and guardrail tests (as the runner's non-root user)
+        working-directory: backend
+        env:
+          ACF_TEST_K8S_NAMESPACE: acf-ci-k8s
+          TMPDIR: /opt/acf-k3-data/tests # the tests' data dir (tempfile.mkdtemp) is their hostPath volume
+        run: pytest -q -m kubernetes
+      - name: Build the app image and load it into the cluster
+        run: |
+          docker build -t acf:dev .
+          kind load docker-image acf:dev --name acf
+      # As root: smoke.py makes the chart's data volume under /opt/acf-k3-data, owned by the app's uid. --keep
+      # leaves the release installed, for the diagnostics below.
+      - name: Install the chart and use it (deploy/helm/acf/ci/smoke.py)
+        run: sudo env "PATH=$PATH" "KUBECONFIG=$HOME/.kube/config" python deploy/helm/acf/ci/smoke.py --keep
+      - name: Cluster state
+        if: failure()
+        run: |
+          set +e
+          kubectl get nodes,pv,validatingadmissionpolicies,validatingadmissionpolicybindings -o wide
+          kubectl get pods -A -o wide
+          for ns in acf-ci-k8s acf-k3-smoke acf-k3-deps; do
+            echo "::group::$ns"
+            kubectl get all,pvc,networkpolicies -n "$ns" -o wide
+            kubectl get events -n "$ns" --sort-by=.lastTimestamp
+            kubectl describe pods -n "$ns"
+            echo "::endgroup::"
+          done
+          echo "::group::logs"
+          kubectl logs -n acf-k3-smoke -l app.kubernetes.io/component=app --all-containers --prefix --tail=500
+          kubectl logs -n acf-k3-smoke job/acf-migrate --all-containers
+          kubectl logs -n acf-k3-deps deploy/fake-llm --tail=200
+          echo "::endgroup::"
+          kind export logs "$RUNNER_TEMP/kind-logs" --name acf
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: kind-logs
+          path: ${{ runner.temp }}/kind-logs
