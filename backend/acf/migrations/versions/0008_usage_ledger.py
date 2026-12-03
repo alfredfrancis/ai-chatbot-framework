@@ -49,14 +49,17 @@ def upgrade() -> None:
         sa.Column("cost_micros", sa.BigInteger(), nullable=False),
         sa.Column("estimated", sa.Boolean(), nullable=False),
         sa.Column("billed", sa.Boolean(), nullable=False),
+        sa.Column("unpriced", sa.Boolean(), server_default=sa.false(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
     )
     with op.batch_alter_table("usage_events", schema=None) as batch_op:
         batch_op.create_index("ix_usage_events_user_id_at", ["user_id", "at"], unique=False)
+        batch_op.create_index("ix_usage_events_org_id_at", ["org_id", "at"], unique=False)
 
 
 def downgrade() -> None:
     with op.batch_alter_table("usage_events", schema=None) as batch_op:
+        batch_op.drop_index("ix_usage_events_org_id_at")
         batch_op.drop_index("ix_usage_events_user_id_at")
     op.drop_table("usage_events")
     op.drop_table("model_prices")

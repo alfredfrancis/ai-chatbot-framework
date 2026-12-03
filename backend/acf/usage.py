@@ -19,9 +19,11 @@ from typing import TYPE_CHECKING, Any, Literal
 from sqlalchemy import func, select
 
 from acf.db import UsageEvent, session_scope
-from acf.prices import Tokens, cost_micros, price_for
+from acf.prices import Tokens, cost_micros, fallback_price, price_for
 
 if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
     from acf.llm import LLMConfig
 
 log = logging.getLogger("acf.usage")
@@ -41,24 +43,60 @@ def source(purpose: Purpose, task_id: int | None) -> Source:
     return "task" if purpose == "turn" and task_id is not None else SOURCES[purpose]
 
 
+def _cached(details: dict[str, Any], kind: str) -> int:
+    """A cache count of input_token_details. For OpenAI's priority and flex service tiers LangChain prefixes
+    the key with the tier ("priority_cache_read"). Those tiers have prices of their own, which ACF doesn't
+    know: their calls are priced at the model's standard rates."""
+    return sum(int(details.get(f"{tier}{kind}") or 0) for tier in ("", "priority_", "flex_"))
+
+
 def reported(usage: dict[str, Any] | None) -> Tokens | None:
     """The tokens in LangChain's usage_metadata, or None when the provider reported none. LangChain counts
     cache reads and writes inside input_tokens; Anthropic may split writes by TTL instead of cache_creation."""
     if not usage or not (usage.get("input_tokens") or usage.get("output_tokens")):
         return None
     details = usage.get("input_token_details") or {}
-    read = int(details.get("cache_read") or 0)
-    write = int(
-        details.get("cache_creation")
-        or (details.get("ephemeral_5m_input_tokens") or 0) + (details.get("ephemeral_1h_input_tokens") or 0)
+    read = _cached(details, "cache_read")
+    write = _cached(details, "cache_creation") or int(
+        (details.get("ephemeral_5m_input_tokens") or 0) + (details.get("ephemeral_1h_input_tokens") or 0)
     )
     total_in = int(usage.get("input_tokens") or 0)
     return Tokens(max(total_in - read - write, 0), int(usage.get("output_tokens") or 0), read, write)
 
 
+def _from_cache(db: Session, cfg: LLMConfig, estimate: Tokens) -> Tokens:
+    """An estimated call's prompt, split as the provider would have: what the chat's last reported call of the
+    same model sent is read from the cache, and only what came after it is new input. Without such a call
+    it is all input. (Providers report usage at the end of a stream, so a call stopped, steered or cut off
+    has none, and it still sent its whole prompt.)"""
+    if cfg.chat_id is None:
+        return estimate
+    sent = db.scalar(
+        select(UsageEvent.input_tokens + UsageEvent.cache_read_tokens + UsageEvent.cache_write_tokens)
+        .where(
+            UsageEvent.user_id == cfg.user_id,
+            UsageEvent.chat_id == cfg.chat_id,
+            UsageEvent.provider == cfg.provider,
+            UsageEvent.model == cfg.model,
+            UsageEvent.estimated.is_(False),
+        )
+        .order_by(UsageEvent.id.desc())
+        .limit(1)
+    )
+    if sent is None:
+        return estimate
+    prompt = estimate.prompt
+    return Tokens(input=max(prompt - sent, 0), output=estimate.output, cache_read=min(prompt, sent))
+
+
 def _insert(cfg: LLMConfig, purpose: Purpose, tokens: Tokens, estimated: bool) -> None:
-    key = f"{cfg.provider}:{cfg.model}"
+    price = price_for(f"{cfg.provider}:{cfg.model}")
+    unpriced = price is None
+    if unpriced and cfg.billed:
+        price = fallback_price(cfg.provider)
     with session_scope() as db:
+        if estimated:
+            tokens = _from_cache(db, cfg, tokens)
         db.add(
             UsageEvent(
                 user_id=cfg.user_id,
@@ -71,9 +109,10 @@ def _insert(cfg: LLMConfig, purpose: Purpose, tokens: Tokens, estimated: bool) -
                 output_tokens=tokens.output,
                 cache_read_tokens=tokens.cache_read,
                 cache_write_tokens=tokens.cache_write,
-                cost_micros=cost_micros(price_for(key), tokens),
+                cost_micros=cost_micros(price, tokens),
                 estimated=estimated,
                 billed=cfg.billed,
+                unpriced=unpriced,
             )
         )
 

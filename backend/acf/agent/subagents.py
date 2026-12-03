@@ -8,7 +8,8 @@ The main agent hands a part of a job to a helper, as Cursor and Claude Code do w
   sub-agents with one goal each and then puts their reports together. At most `ACF_SUBAGENTS` of a run work
   at once; the rest wait.
 - The main agent picks the model of each one: "inherit" (its own), "fast" (a small model of the same
-  provider) or a model id. The provider, address and key are always the user's own (LLMConfig.with_model).
+  provider) or one of the user's models that is on. The provider, address and key are always the user's own
+  (LLMConfig.with_model).
 - A sub-agent has the main agent's tools except `agent` (no sub-agents of sub-agents) and background
   commands (nothing would read their output).
 - The chat keeps the tool result (the report) and, with it, the model, the steps it took and the tokens it
@@ -77,7 +78,7 @@ TOOL = Tool(
             "model": {
                 "type": "string",
                 "description": 'The model it runs on: "inherit" (yours; the default), "fast" (a smaller, quicker '
-                "model, for simple or broad look-ups) or a model id of your provider",
+                "model, for simple or broad look-ups) or the id of one of the user's models",
             },
         },
         "required": ["description", "prompt"],
@@ -150,7 +151,7 @@ async def _work(
     args: dict[str, Any],
     progress: Callable[[dict[str, Any]], None],
 ) -> ToolResult:
-    cfg = LLMConfig.for_chat(user, session.parent_id).with_model(str(args.get("model") or ""))
+    cfg = LLMConfig.for_chat(user, session.parent_id)
     info: dict[str, Any] = {"model": cfg.model, "tokens": 0, "steps": [], "session": str(session.chat_id)}
 
     def report() -> dict[str, Any]:
@@ -165,6 +166,8 @@ async def _work(
 
     tools = {name: t for name, t in tools.items() if name != NAME}
     try:
+        cfg = cfg.with_model(str(args.get("model") or ""), user)
+        info["model"] = cfg.model
         model = make_model(cfg).bind_tools([t.schema() for t in tools.values()])
     except LLMError as e:
         return failed(str(e))

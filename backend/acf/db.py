@@ -267,7 +267,10 @@ class UsageEvent(Base):
     that was neither read from nor written to the provider's cache."""
 
     __tablename__ = "usage_events"
-    __table_args__ = (Index("ix_usage_events_user_id_at", "user_id", "at"),)
+    __table_args__ = (
+        Index("ix_usage_events_user_id_at", "user_id", "at"),
+        Index("ix_usage_events_org_id_at", "org_id", "at"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
     user_id: Mapped[int] = mapped_column(Integer)
@@ -284,6 +287,8 @@ class UsageEvent(Base):
     cost_micros: Mapped[int] = mapped_column(BigInteger, default=0)  # millionths of a dollar
     estimated: Mapped[bool] = mapped_column(Boolean, default=False)  # the provider reported no usage
     billed: Mapped[bool] = mapped_column(Boolean, default=True)  # False: the user's own key paid
+    # The model had no price: a billed call cost the fallback rates (acf.prices.fallback_price).
+    unpriced: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class ModelPrice(Base):

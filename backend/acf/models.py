@@ -105,16 +105,28 @@ class Price:
     output: int
     cache_read: int
     cache_write: int
+    long: LongPrice | None = None  # the rates for a call with a long prompt, when they differ
+
+
+@dataclass(frozen=True)
+class LongPrice:
+    """The rates for a call whose prompt (input, cache read and cache write together) is over `above` tokens."""
+
+    above: int
+    rates: Price
 
 
 # Providers' list prices (input, output, cache read, cache write), so $4 per million tokens is 4_000_000.
 # Prices change: check these. An admin's price in the model_prices table replaces one here (acf.prices).
 PRICES = {
     # Anthropic, from platform.claude.com/docs/en/about-claude/pricing as of 2026-11-03. Cache writes are the
-    # 5-minute TTL (1.25x input), the one ACF uses. Haiku 5.5 costs more for prompts over 100K tokens.
+    # 5-minute TTL (1.25x input), the one ACF uses. Haiku 5.5 costs more for prompts over 100K tokens; its
+    # cache rates there keep the same multiples of input (0.1x read, 1.25x write).
     "anthropic:claude-opus-5-5": Price(4_000_000, 20_000_000, 200_000, 5_000_000),
     "anthropic:claude-sonnet-5-5": Price(2_000_000, 10_000_000, 100_000, 2_500_000),
-    "anthropic:claude-haiku-5-5": Price(100_000, 500_000, 10_000, 125_000),
+    "anthropic:claude-haiku-5-5": Price(
+        100_000, 500_000, 10_000, 125_000, long=LongPrice(100_000, Price(500_000, 2_500_000, 50_000, 625_000))
+    ),
     "anthropic:claude-fable-5-2": Price(8_000_000, 40_000_000, 200_000, 10_000_000),
     # OpenAI, from openai.com/api/pricing as of 2025-08 (the newest list known when this was written). OpenAI
     # caches by itself and charges no premium to write the cache, so a cache write costs plain input.

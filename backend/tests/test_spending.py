@@ -2,21 +2,26 @@
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import delete, select
+from langchain_openai.chat_models.base import _create_usage_metadata
+from sqlalchemy import delete, inspect, select
 
 from acf import config, models, prices, usage
 from acf.db import ModelPrice, UsageEvent, session_scope
-from acf.models import Price
+from acf.llm import LLMConfig
+from acf.models import LongPrice, Price
 from acf.prices import Tokens, cost_micros
 from tests.acp_client import acp_connect
 from tests.conftest import prompt, send, use_model
 from tests.fakes import fake_llm
 
 OPUS = "anthropic:claude-opus-5-5"
+HAIKU = "anthropic:claude-haiku-5-5"
+FABLE = "anthropic:claude-fable-5-2"
 
 
 async def new_chat(client) -> int:
@@ -170,7 +175,63 @@ async def test_a_call_dropped_by_steering_before_it_answered_still_records(clien
         await first
     dropped, answered = rows(user["id"])
     assert dropped.estimated and dropped.output_tokens == 0 and dropped.input_tokens > 0
+    assert dropped.cache_read_tokens == 0  # nothing reported before it in this chat: all of it is input
     assert not answered.estimated and (dropped.source, answered.source) == ("chat", "chat")
+
+
+async def steer(client, chat_id: int, first: str) -> None:
+    """Start `first`, then send a message that restarts that call before it answers."""
+    async with acp_connect(client) as acp:
+        running = asyncio.create_task(prompt(acp, chat_id, first))
+        await asyncio.sleep(0.5)
+        await prompt(acp, chat_id, "show messages")
+        await running
+
+
+async def test_a_steered_call_in_a_long_cached_chat_costs_about_a_cache_read(client, user):
+    chat_id = await new_chat(client)
+    for i in range(3):
+        await send(client, chat_id, f"cached: 30000 0 part {i} " + "padding " * 4000)
+    await steer(client, chat_id, "slow: 30 one more thing")
+    (dropped,) = [r for r in rows(user["id"]) if r.estimated]
+    sent = dropped.input_tokens + dropped.cache_read_tokens + dropped.cache_write_tokens
+    assert sent > 20_000
+    p = models.PRICES[OPUS]
+    cache_read_step = cost_micros(p, Tokens(cache_read=sent, output=dropped.output_tokens))
+    full_input_step = cost_micros(p, Tokens(input=sent, output=dropped.output_tokens))
+    assert dropped.cost_micros <= cache_read_step * 1.05
+    assert dropped.cost_micros * 10 < full_input_step
+
+
+async def test_a_steered_call_pays_input_only_for_what_grew_since_the_last_reported_call(client, user):
+    chat_id = await new_chat(client)
+    await send(client, chat_id, "hello")
+    (before,) = rows(user["id"])
+    await steer(client, chat_id, "slow: 30 " + "a long new message " * 2000)
+    dropped = next(r for r in rows(user["id"]) if r.estimated)
+    assert dropped.cache_read_tokens == before.input_tokens + before.cache_read_tokens + before.cache_write_tokens
+    assert dropped.input_tokens > 5_000 and dropped.cache_write_tokens == 0
+
+
+def _reported_row(user_id: int, **fields) -> None:
+    row = dict(user_id=user_id, source="chat", provider="anthropic", model="claude-opus-5-5", chat_id=7)
+    with session_scope() as db:
+        db.add(UsageEvent(**{**row, **fields}))
+
+
+async def test_an_estimate_builds_on_the_last_reported_call_of_the_same_chat_and_model(user):
+    me = user["id"]
+    cfg = LLMConfig("anthropic", "claude-opus-5-5", "k", "", user_id=me, chat_id=7)
+    _reported_row(me, input_tokens=100, cache_read_tokens=800, cache_write_tokens=100)  # 1000 sent
+    _reported_row(me, input_tokens=9000, estimated=True)  # an estimate is no basis
+    _reported_row(me, input_tokens=9000, chat_id=8)  # another chat
+    _reported_row(me, input_tokens=9000, model="claude-sonnet-5-5")  # another model
+    await usage.record(cfg, "turn", Tokens(input=1500, output=20), estimated=True)
+    assert tokens(rows(me)[-1]) == Tokens(input=500, output=20, cache_read=1000)
+    await usage.record(cfg, "turn", Tokens(input=600, output=20), estimated=True)
+    assert tokens(rows(me)[-1]) == Tokens(input=0, output=20, cache_read=600)
+    await usage.record(replace(cfg, chat_id=9), "turn", Tokens(input=600), estimated=True)
+    assert tokens(rows(me)[-1]) == Tokens(input=600)  # no reported call in that chat yet
 
 
 async def test_a_call_the_provider_refuses_records_nothing(client, user):
@@ -198,6 +259,25 @@ def test_reported_tokens_split_out_the_cache():
     assert usage.reported({"input_tokens": 0, "output_tokens": 0}) is None and usage.reported(None) is None
 
 
+@pytest.mark.parametrize("tier", ["priority", "flex"])
+def test_cached_tokens_of_openai_priority_and_flex_calls_are_not_billed_as_input(tier):
+    oai = {"prompt_tokens": 1000, "completion_tokens": 7, "prompt_tokens_details": {"cached_tokens": 600}}
+    meta = _create_usage_metadata(oai, tier)  # what LangChain makes of OpenAI's usage for that service tier
+    assert usage.reported(meta) == Tokens(input=400, output=7, cache_read=600)
+    meta = {"input_tokens": 1000, "output_tokens": 7, "input_token_details": {f"{tier}_cache_creation": 300}}
+    assert usage.reported(meta) == Tokens(input=700, output=7, cache_write=300)
+
+
+async def test_stream_usage_can_be_turned_off_for_servers_that_reject_it(client, user, fake_llm_url, monkeypatch):
+    monkeypatch.setattr(config.settings, "llm_stream_usage", False, raising=False)
+    await use_model(client, "openai:gpt-4.1-mini", base_url=f"{fake_llm_url}/v1")
+    fake_llm.REQUESTS.clear()
+    await send(client, await new_chat(client), "cached: 300 50 hi")
+    assert "stream_options" not in fake_llm.REQUESTS[-1]["body"]
+    (r,) = rows(user["id"])
+    assert r.estimated  # the server was not asked for usage, so it sent none
+
+
 # ------------------------------------------------------------------ prices
 
 
@@ -216,7 +296,20 @@ def test_cost_is_whole_micro_dollars_rounded_half_up_once_per_call():
 
 def test_every_built_in_model_has_a_price():
     assert {m.key for m in models.BUILTIN} <= set(models.PRICES)
-    assert all(isinstance(v, int) for p in models.PRICES.values() for v in vars(p).values())
+    rates = [*models.PRICES.values(), *(p.long.rates for p in models.PRICES.values() if p.long)]
+    assert all(isinstance(getattr(p, k), int) for p in rates for k in ("input", "output", "cache_read", "cache_write"))
+
+
+def test_haiku_costs_more_per_token_for_a_prompt_over_100k_tokens():
+    haiku = models.PRICES[HAIKU]
+    assert haiku.long == LongPrice(above=100_000, rates=Price(500_000, 2_500_000, 50_000, 625_000))
+    at = Tokens(input=60_000, output=1000, cache_read=30_000, cache_write=10_000)  # 100,000 in the prompt
+    over = Tokens(input=60_001, output=1000, cache_read=30_000, cache_write=10_000)
+    base = 60_000 * 100_000 + 1000 * 500_000 + 30_000 * 10_000 + 10_000 * 125_000
+    assert cost_micros(haiku, at) == (base + 500_000) // 10**6
+    long = 60_001 * 500_000 + 1000 * 2_500_000 + 30_000 * 50_000 + 10_000 * 625_000
+    assert cost_micros(haiku, over) == (long + 500_000) // 10**6
+    assert cost_micros(models.PRICES[OPUS], over) == cost_micros(models.PRICES[OPUS], at) + 4  # no tier
 
 
 @pytest.fixture
@@ -235,13 +328,45 @@ async def test_an_admins_price_beats_the_default(client, user, opus_override):
     assert r.cost_micros == cost_micros(opus_override, tokens(r)) < cost_micros(models.PRICES[OPUS], tokens(r))
 
 
-async def test_a_model_without_a_price_costs_nothing_and_is_listed(client, user):
+async def test_a_billed_model_without_a_price_costs_the_dearest_price_of_its_provider(client, user):
     await use_model(client, "anthropic:claude-unpriced-1")
     await send(client, await new_chat(client), "hello")
     (r,) = rows(user["id"])
-    assert r.cost_micros == 0 and r.input_tokens > 0
+    assert r.billed and r.unpriced and r.input_tokens > 0
+    assert r.cost_micros == cost_micros(models.PRICES[FABLE], tokens(r)) > 0
     assert "anthropic:claude-unpriced-1" in prices.unpriced()
     assert OPUS not in prices.unpriced()
+
+
+async def test_a_model_without_a_price_on_the_users_own_key_is_flagged_and_costs_nothing(client, user):
+    await use_model(client, "anthropic:claude-unpriced-1", api_key="my-own-key")
+    await send(client, await new_chat(client), "hello")
+    (r,) = rows(user["id"])
+    assert not r.billed and r.unpriced and r.cost_micros == 0
+
+
+async def test_a_priced_call_is_not_flagged_unpriced(client, user):
+    await send(client, await new_chat(client), "hello")
+    (r,) = rows(user["id"])
+    assert not r.unpriced
+
+
+def test_the_fallback_price_is_the_dearest_known_one(opus_override):
+    assert prices.fallback_price("anthropic") == models.PRICES[FABLE]
+    assert prices.fallback_price("openai") == models.PRICES["openai:gpt-5"]
+    everyone = [*models.PRICES.values(), opus_override]
+    assert prices.fallback_price("ollama") == Price(
+        max(p.input for p in everyone),
+        max(p.output for p in everyone),
+        max(p.cache_read for p in everyone),
+        max(p.cache_write for p in everyone),
+    )
+
+
+def test_the_company_total_has_an_index():
+    with session_scope() as db:
+        indexes = inspect(db.get_bind()).get_indexes("usage_events")
+    assert ["org_id", "at"] in [i["column_names"] for i in indexes]
 
 
 # ------------------------------------------------------------------ months

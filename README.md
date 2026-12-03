@@ -309,6 +309,7 @@ Each chat can switch model and effort from its message box.
 | `ACF_MODELS_FILE` | built-in list | JSON list of the models users can pick, with their effort levels, default effort and token window (see below) |
 | `ACF_CUSTOM_MODELS` | `true` | Users may add models of their own; `false` limits everyone to the models list |
 | `ACF_LLM_API_KEY` | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Server-wide key, used by every user without their own. Only sent to the server's provider and `ACF_LLM_BASE_URL` |
+| `ACF_LLM_STREAM_USAGE` | `true` | Ask `openai` servers for token counts at the end of a stream (`stream_options`). Set `false` for an OpenAI-compatible server that rejects it; its calls are then recorded with estimated tokens |
 | `ACF_SECRET_KEY` | generated in `ACF_DATA_DIR/secret.key` | Encrypts API keys, MCP configs and OAuth tokens in the database. Required by the production stack |
 | `ACF_LLM_BASE_URL` | provider default | e.g. `http://localhost:11434/v1` with `openai` for Ollama |
 | `ACF_MAX_AGENT_STEPS` | `40` | Model calls per message (and per sub-agent) |
@@ -368,8 +369,10 @@ whose provider has a key (theirs, or the server's for the server's own provider)
 
 Every model call is recorded with its tokens and cost (the `usage_events` table). The built-in models are
 priced at their providers' list prices (`PRICES` in `backend/acf/models.py`, with the date they were taken);
-an admin's price in `model_prices` replaces one, and a model with no price costs 0. Calls made with a user's
-own key are recorded but not billed. `GET /api/usage/me` returns the signed-in user's spend this month.
+an admin's price in `model_prices` replaces one. A call on the server's key to a model with no price costs
+the highest known rates of its provider and is marked `unpriced`, until an admin prices the model. Calls made
+with a user's own key are recorded but not billed. `GET /api/usage/me` returns the signed-in user's spend this
+month.
 
 Other LangChain providers need their package installed (`pip install langchain-ollama`, …).
 

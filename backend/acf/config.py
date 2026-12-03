@@ -60,6 +60,9 @@ class Settings:
     llm_providers: str = field(default_factory=lambda: _env("LLM_PROVIDERS").strip() or DEFAULT_PROVIDERS)
     # The models users can pick (JSON list; see acf/models.py). Unset: a built-in list.
     models_file: str = field(default_factory=lambda: _env("MODELS_FILE").strip())
+    # Ask OpenAI-compatible servers for token counts at the end of a stream (stream_options); false for a
+    # server that rejects it. Without counts the spending ledger estimates them.
+    llm_stream_usage: bool = field(default_factory=lambda: _env("LLM_STREAM_USAGE", "true").strip().lower() != "false")
     # Users may add models of their own to their list; false limits everyone to the models above.
     custom_models: bool = field(default_factory=lambda: _env("CUSTOM_MODELS", "true").strip().lower() != "false")
     # The model's context window in tokens, for the chat's context meter (0 = the model's own, from

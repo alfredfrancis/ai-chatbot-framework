@@ -1,7 +1,9 @@
 """What model calls cost, in integer micro-dollars (millionths of a dollar).
 
 A model's price is the admin's (the model_prices table), else the default next to the models list
-(acf.models.PRICES), else none: such a call costs 0 and the model is listed by `unpriced()`.
+(acf.models.PRICES), else none. A billed call to a model with no price costs the highest known rates
+(`fallback_price`), so nothing the server's key pays for runs free; its row is flagged `unpriced`, and the
+model is listed by `unpriced()` until an admin prices it.
 """
 
 from __future__ import annotations
@@ -27,25 +29,50 @@ class Tokens:
     cache_read: int = 0
     cache_write: int = 0
 
+    @property
+    def prompt(self) -> int:
+        """All the input the call sent, cached or not."""
+        return self.input + self.cache_read + self.cache_write
+
+
+def _admin_price(row: ModelPrice) -> Price:
+    return Price(row.input_micros, row.output_micros, row.cache_read_micros, row.cache_write_micros)
+
 
 def price_for(model_key: str) -> Price | None:
     """The price of a model ("provider:model"): the admin's, else the default, else None."""
     with session_scope() as db:
         row = db.get(ModelPrice, model_key)
         if row is not None:
-            return Price(row.input_micros, row.output_micros, row.cache_read_micros, row.cache_write_micros)
+            return _admin_price(row)
     return models.PRICES.get(model_key)
+
+
+def fallback_price(provider: str) -> Price:
+    """What a billed call to a model with no price costs: the highest known rates of the provider's models
+    (of all models when none of the provider's has a price), each rate taken on its own."""
+    with session_scope() as db:
+        known = {**models.PRICES, **{r.model: _admin_price(r) for r in db.scalars(select(ModelPrice))}}
+    mine = [p for key, p in known.items() if models.split(key)[0] == provider] or list(known.values())
+    rates = [*mine, *(p.long.rates for p in mine if p.long)]
+    return Price(
+        max(p.input for p in rates),
+        max(p.output for p in rates),
+        max(p.cache_read for p in rates),
+        max(p.cache_write for p in rates),
+    )
 
 
 def cost_micros(price: Price | None, tokens: Tokens) -> int:
     """The cost in micro-dollars, rounded half up once for the whole call (never per kind of token)."""
     if price is None:
         return 0
+    rates = price.long.rates if price.long and tokens.prompt > price.long.above else price
     total = (
-        tokens.input * price.input
-        + tokens.output * price.output
-        + tokens.cache_read * price.cache_read
-        + tokens.cache_write * price.cache_write
+        tokens.input * rates.input
+        + tokens.output * rates.output
+        + tokens.cache_read * rates.cache_read
+        + tokens.cache_write * rates.cache_write
     )
     return (total + PER // 2) // PER
 

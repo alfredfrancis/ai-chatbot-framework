@@ -97,15 +97,23 @@ class LLMConfig:
                     model, effort, task_id = chat.model, chat.effort, chat.task_id
         return replace(cls.for_user(user, model, effort), chat_id=chat_id, task_id=task_id)
 
-    def with_model(self, choice: str) -> LLMConfig:
+    def with_model(self, choice: str, user: Any) -> LLMConfig:
         """These settings for a sub-agent: "inherit" (or nothing) keeps the model, "fast" is the provider's
-        small model, anything else is a model id. The provider, address and key never change, so a model
-        the main agent names can't send the key anywhere else."""
+        small model, anything else is the id of one of the user's models that is on. The provider, address
+        and key never change, so a model the main agent names can't send the key anywhere else. Raises
+        LLMError for any other model: the main agent picks it, so it must not run, and bill, an arbitrary id."""
         choice = (choice or "inherit").strip()
-        if choice == "inherit":
+        if choice in ("inherit", self.model):
             return self
         if choice == "fast":
             choice = config.settings.subagent_fast_model or FAST_MODELS.get(self.provider) or self.model
+        else:
+            on = [m["id"] for m in models.user_models(user) if m["enabled"] and m["provider"] == self.provider]
+            if choice not in on:
+                raise LLMError(
+                    f'The model \'{choice}\' is not one of the user\'s models. Use "inherit", "fast" or one of: '
+                    + ", ".join(on)
+                )
         key = f"{self.provider}:{choice}"
         return replace(
             self,
@@ -134,7 +142,8 @@ def make_model(cfg: LLMConfig) -> BaseChatModel:
             kwargs["output_config"] = {"effort": cfg.effort}
     elif cfg.provider == "openai":
         kwargs["timeout"] = 600
-        kwargs["stream_usage"] = True  # token counts at the end of a stream (LangChain asks only api.openai.com)
+        if config.settings.llm_stream_usage:  # token counts at the end of a stream (LangChain asks only OpenAI)
+            kwargs["stream_usage"] = True
         if cfg.effort:
             kwargs["reasoning_effort"] = cfg.effort
     try:
