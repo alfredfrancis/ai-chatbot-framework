@@ -66,6 +66,9 @@ their own locked-down sandbox.
   admin log. Admins never see anyone's chats or files.
 - **Invites and company sign-up.** People join with a single-use invite link (copied, or emailed when SMTP
   is set up), or sign up with an address at one of the company's email domains.
+- **Monthly budgets.** Optional: a budget per person (and an optional company limit), in dollars per month.
+  At 80% people see a warning; at 100% new work stops until the month resets, while a reply already under
+  way finishes.
 - **Built to scale.** Stateless app processes behind Caddy, with PostgreSQL and Redis. Add or remove
   processes at any time.
 - **A calm interface.** Keyboard-first (⌘K, shortcuts), dark and light themes, works on a phone and
@@ -407,6 +410,14 @@ the highest known rates of its provider and is marked `unpriced`, until an admin
 with a user's own key are recorded but not billed. `GET /api/usage/me` returns the signed-in user's spend this
 month.
 
+**Budgets** are off until an admin sets a monthly budget per person (Admin → Budgets); existing installs are
+unchanged. A person may have their own budget (People → Set budget), and the company an overall limit. Months
+run in the company's timezone (`organizations.timezone`). Once a person has spent their budget, a new chat
+message, a scheduled task run (marked "blocked: budget") and a sub-agent don't start, and background reviews
+and chat titles are skipped; a reply already under way finishes, and what it costs counts. While budgets are on,
+people can't use their own provider keys unless the admin allows it; a saved key stays saved but isn't used.
+`GET /api/budget/me` returns where the signed-in user stands.
+
 Other LangChain providers need their package installed (`pip install langchain-ollama`, …).
 
 **A local model for background jobs.** `docker-compose.withllm.yml` adds llama.cpp's `llama-server` with
@@ -514,7 +525,7 @@ Design tokens live in `design/tokens.json` (mirroring the design system in Claud
 ## Known limitations
 
 - Sandboxes refuse to start when the workspace belongs to root: run the app as a normal user.
-- No per-user quotas yet (model spend, disk, number of sandboxes), and no rate limiting on sign-in.
+- No per-user quotas yet for disk or the number of sandboxes (model spend has budgets), and no rate limiting on sign-in.
 
 ## License
 

@@ -22,7 +22,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
-from acf import bus, config, workspace
+from acf import budget, bus, config, workspace
 from acf.agent.tools import BUILTIN_TOOLS, Tool, ToolContext, ToolResult
 from acf.db import Chat, Message, User, session_scope
 from acf.llm import LLMConfig, make_model, traced
@@ -217,6 +217,8 @@ async def _review(user: User, chat_id: int, users: int, system: str) -> None:
     before = _hashes(before_files)
     try:
         cfg = LLMConfig.for_chat(user, chat_id)
+        if await asyncio.to_thread(budget.stops, cfg):
+            return  # housekeeping isn't worth spending past the budget on; it runs again after the next turn
         model = make_model(cfg).bind_tools([t.schema() for t in TOOLS.values()])
         ctx = ToolContext(user.id)
         sys = SystemMessage(content=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}])

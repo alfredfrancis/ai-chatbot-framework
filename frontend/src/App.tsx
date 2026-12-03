@@ -1,13 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { acp } from "./acp";
-import { api, ApiError, atLeast, type AppSummary, type ChatSummary, type Project, type User } from "./api";
+import { api, ApiError, atLeast, type AppSummary, type Budget, type ChatSummary, type Project, type User } from "./api";
 import {
   IconApp, IconChat, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPeople, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
 } from "./components/icons";
 import AppPage from "./pages/AppView";
 import AppsPage, { CREATE_APP_PROMPT } from "./pages/Apps";
-import { AdminLogPage, PeoplePage, SigninPage } from "./pages/Admin";
+import { AdminLogPage, BudgetsPage, PeoplePage, SigninPage } from "./pages/Admin";
 import AuthPage, { ChangePasswordPage } from "./pages/Auth";
 import InvitePage from "./pages/Invite";
 import ChatPage from "./pages/Chat";
@@ -23,6 +23,8 @@ import TasksPage from "./pages/Tasks";
 type Counts = { files: number; skills: number; tasks: number; connections: number };
 type AppCtx = {
   user: User; chats: ChatSummary[]; apps: AppSummary[]; projects: Project[]; counts: Counts; refresh: () => void; openNav: () => void; openCommands: () => void;
+  /** The user's monthly budget (null until known); refresh() reads it again. */
+  budget: Budget | null;
   signOut: () => void;
 };
 const Ctx = createContext<AppCtx | null>(null);
@@ -125,6 +127,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [counts, setCounts] = useState<Counts>({ files: 0, skills: 0, tasks: 0, connections: 0 });
   const [sandbox, setSandbox] = useState<string>("");
+  const [budget, setBudget] = useState<Budget | null>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const location = useLocation();
@@ -137,6 +140,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     api.get<AppSummary[]>("/apps").then(setApps).catch(() => {});
     api.get<Project[]>("/projects").then(setProjects).catch(() => {});
     api.get<{ state: string }>("/sandbox").then((r) => setSandbox(r.state)).catch(() => {});
+    api.get<Budget>("/budget/me").then(setBudget).catch(() => {});
     Promise.all([
       api.get<{ entries: unknown[] }>("/files").then((r) => r.entries.length).catch(() => 0),
       api.get<unknown[]>("/skills").then((r) => r.length).catch(() => 0),
@@ -195,7 +199,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const onChat = location.pathname === "/" || location.pathname.startsWith("/c/");
 
   return (
-    <Ctx.Provider value={{ user, chats, apps, projects, counts, refresh, openNav: () => setNavOpen(true), openCommands: () => setCmdOpen(true), signOut }}>
+    <Ctx.Provider value={{ user, chats, apps, projects, counts, budget, refresh, openNav: () => setNavOpen(true), openCommands: () => setCmdOpen(true), signOut }}>
       <div className="shell">
         {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
         <nav className={`sidebar${navOpen ? " open" : ""}`} aria-label="Main">
@@ -301,6 +305,7 @@ export default function App() {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/admin" element={<Navigate to="/admin/people" replace />} />
               <Route path="/admin/people" element={<PeoplePage />} />
+              <Route path="/admin/budgets" element={<BudgetsPage />} />
               <Route path="/admin/sign-in" element={<SigninPage />} />
               <Route path="/admin/log" element={<AdminLogPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />

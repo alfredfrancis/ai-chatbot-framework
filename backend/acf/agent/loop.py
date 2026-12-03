@@ -57,7 +57,7 @@ from langchain_core.messages import (
 )
 
 from acf import apps as personal_apps
-from acf import bus, config, logs, skills, telemetry, workspace
+from acf import budget, bus, config, logs, skills, telemetry, workspace
 from acf.agent import prompt, review, subagents, titles, transcripts, usage
 from acf.agent.tools import BUILTIN_TOOLS, Tool, ToolContext, ToolResult, call_tool, gather_calls
 from acf.db import Chat, Message, Project, User, session_scope, utcnow
@@ -220,7 +220,8 @@ class Run:
         self.task: asyncio.Task | None = None
         self.final_text = ""
         self.ok = True
-        # ACP stop reason: end_turn | cancelled | max_turn_requests; `error` is set when the run failed.
+        # ACP stop reason: end_turn | cancelled | max_turn_requests | refusal (the month's budget is spent);
+        # `error` is set when the run failed.
         self.stop_reason = "end_turn"
         self.error: str | None = None
         self.system: str | None = None  # the system prompt of the latest turn (reused by the review)
@@ -299,7 +300,7 @@ class Run:
                     "final_text": self.final_text,
                 }
             )
-        if self.stop_reason != "cancelled" and self.ok:
+        if self.stop_reason not in ("cancelled", "refusal") and self.ok:
             try:
                 review.maybe_start(self.user, self.chat_id, self.system)
                 titles.maybe_start(self.user, self.chat_id)
@@ -356,8 +357,15 @@ class Run:
         self.emit({"type": "notice", "text": "Summarised earlier messages to keep the conversation fast."})
         return await load_history(self.chat_id)
 
+    def _refuse(self, status: budget.Status) -> None:
+        """No model call: the month's budget is spent. The user's message stays, and a note says why."""
+        self.stop_reason, self.final_text = "refusal", status.message()
+        note = _save(self.chat_id, role="note", content=self.final_text, raw={"budget": status.as_dict()})
+        self.emit({"type": "message", "message": note})
+
     async def _turn(self) -> None:
-        self.ok, self.error = True, None  # a later turn (e.g. from a steering message) supersedes an earlier failure
+        # A later turn (e.g. from a steering message) supersedes an earlier failure or refusal.
+        self.ok, self.error, self.stop_reason = True, None, "end_turn"
         history = await load_history(self.chat_id)
         await self._inject_user_messages(history)
         with session_scope() as db:
@@ -375,6 +383,10 @@ class Run:
             self.ok, self.final_text = False, str(e)
             self.error = self.final_text
             self.emit({"type": "error", "error": str(e)})
+            return
+        # New work starts only with budget left; a turn under way finishes (and what it costs counts).
+        if blocked := await asyncio.to_thread(budget.stops, cfg):
+            self._refuse(blocked)
             return
 
         # The whole turn is use: the sandbox is not stopped while the agent thinks between commands.

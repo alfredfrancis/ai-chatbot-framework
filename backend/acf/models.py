@@ -230,15 +230,26 @@ def connections(user: Any) -> dict[str, dict[str, str]]:
     }
 
 
+def in_use(user: Any) -> dict[str, dict[str, str]]:
+    """The connections requests go out with: the stored ones, minus the user's own keys while the company has
+    turned them off (acf.budget). The keys stay stored."""
+    from acf import budget  # budget -> usage -> prices -> models
+
+    conns = connections(user)
+    if budget.user_keys_allowed():
+        return conns
+    return {p: {**c, "api_key": ""} for p, c in conns.items()}
+
+
 def uses_server_key(provider: str, base_url: str) -> bool:
     """The server's API key only ever goes to the server's own provider and address."""
     s = config.settings
     return provider == s.llm_provider and base_url.rstrip("/") in ("", s.llm_base_url.rstrip("/"))
 
 
-def usable(user: Any, provider: str) -> bool:
+def usable(user: Any, provider: str, conns: dict[str, dict[str, str]] | None = None) -> bool:
     """Whether a request to this provider would carry a key (the user's or the server's)."""
-    conn = connections(user).get(provider, {})
+    conn = (in_use(user) if conns is None else conns).get(provider, {})
     if conn.get("api_key"):
         return True
     return uses_server_key(provider, conn.get("base_url", "")) and bool(config.settings.llm_api_key)
@@ -269,10 +280,11 @@ def user_models(user: Any) -> list[dict[str, Any]]:
                 seen[key] = _guess(provider, model_id)
                 custom.append(key)
     default = user_default(user)
+    conns = in_use(user)
     out = []
     for key, m in seen.items():
         pref = p.get(key, {})
-        ready = usable(user, m.provider)
+        ready = usable(user, m.provider, conns)
         enabled = bool(pref["enabled"]) if "enabled" in pref else ready
         out.append(
             {

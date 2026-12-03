@@ -14,6 +14,8 @@ notification. A session is a chat. While the agent works the client gets `sessio
 (user/agent message chunks, tool_call, tool_call_update, session_info_update). session/load replays the
 history and, if the agent is working, keeps streaming live updates. A session/prompt sent while the agent
 is working is a steering message: it is read at the next step and its response arrives when the run ends.
+A turn the user's monthly budget doesn't allow (acf.budget) ends with stopReason `refusal`: the prompt is kept,
+and an `_acf/notice` says why and when the budget resets.
 
 Extensions (`_acf/…` notifications and `_meta.acf`; other clients ignore them):
   _acf/notice    {sessionId, text}                connection problems, summaries, step limit, what a

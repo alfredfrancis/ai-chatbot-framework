@@ -44,11 +44,17 @@ export async function openSteps(page: Page, scope = page.locator("body")) {
   while (await folded.count()) await folded.first().click();
 }
 
+/** The ports playwright.config.ts starts the app and the fakes on (ACF_PORT, FAKE_LLM_PORT, OAUTH_MCP_PORT). */
+export const PORTS = {
+  app: Number(process.env.ACF_PORT ?? 8765),
+  llm: Number(process.env.FAKE_LLM_PORT ?? 9100),
+  oauth: Number(process.env.OAUTH_MCP_PORT ?? 9200),
+};
+
 /** The app processes start-acf.sh runs (E2E_REPLICAS of them behind one address, else one), numbered from 1. */
 export const APPS = Array.from({ length: Math.max(1, Number(process.env.E2E_REPLICAS ?? 1)) }, (_, i) => i + 1);
 const CTL = process.env.E2E_CTL_DIR ?? new URL("../test-results/acf-ctl/", import.meta.url).pathname;
-const PORT = Number(process.env.ACF_PORT ?? 8765);
-const appUrl = (n: number) => `http://127.0.0.1:${APPS.length > 1 ? PORT + n : PORT}/api/health`;
+const appUrl = (n: number) => `http://127.0.0.1:${APPS.length > 1 ? PORTS.app + n : PORTS.app}/api/health`;
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /** Stop app process `n` and keep it down until startApp(n). SIGTERM is a deploy (running agents get their

@@ -2,10 +2,10 @@ import { defineConfig, devices } from "@playwright/test";
 
 const root = new URL("..", import.meta.url).pathname;
 const py = process.env.PYTHON ?? `${root}.venv/bin/python`;
-// Ports can move (ACF_PORT, FAKE_LLM_PORT, FAKE_OAUTH_PORT) so two runs can share a machine; start-acf.sh reads the first two.
+// Other ports let two checkouts run their suites at once (start-acf.sh reads ACF_PORT and FAKE_LLM_PORT too).
 const app = process.env.ACF_PORT ?? "8765";
 const llm = process.env.FAKE_LLM_PORT ?? "9100";
-const oauth = process.env.FAKE_OAUTH_PORT ?? "9200";
+const oauth = process.env.OAUTH_MCP_PORT ?? "9200";
 
 export default defineConfig({
   testDir: "./e2e",

@@ -7,12 +7,27 @@ export const atLeast = (role: Role, min: Role) => ROLES.indexOf(role) >= ROLES.i
 export type Person = {
   id: number; email: string; name: string; role: Role; status: "active" | "deactivated";
   created_at: string; last_active_at: string | null; must_change_password: boolean;
+  /** Their own monthly budget in micro-dollars; null = the company's default. */
+  budget_micros: number | null;
+  /** In the People list: what they spent this month, and may spend (null while budgets are off). */
+  spent_micros?: number; allowance_micros?: number | null;
+};
+/** Where the signed-in user stands against their monthly budget (GET /budget/me); amounts in micro-dollars. */
+export type Budget = {
+  state: "off" | "ok" | "warn" | "blocked";
+  spent_micros: number; allowance_micros: number | null; percent: number; company_capped: boolean;
+  month: string | null; resets_on: string | null; message: string;
+};
+/** The company's budget settings (GET /admin/budgets); amounts in micro-dollars. */
+export type BudgetSettings = {
+  default_budget_micros: number | null; company_cap_micros: number | null; allow_user_keys: boolean;
+  company_spent_micros: number; timezone: string; month: string; resets_on: string; max_micros: number;
 };
 export type AdminEvent = {
   id: number; at: string; action: string;
   actor_id: number | null; actor: string | null; actor_name: string | null;
   target_user_id: number | null; target: string | null; target_name: string | null;
-  details: Record<string, string>;
+  details: Record<string, unknown>;
 };
 /** A pending invite as admins see it (never its link: that is shown once, when it is made). */
 export type Invite = {
@@ -96,6 +111,8 @@ export type Settings = {
   providers: ProviderEntry[];
   models: ModelEntry[];
   defaults: { model: string; provider: string; base_url: string; has_api_key: boolean };
+  /** False: the company pays for AI here and has turned people's own keys off. */
+  user_keys: boolean;
 };
 /** A file size people can read: 812 B, 4.2 KB, 1.3 MB. */
 /** Effort levels in plain words: how long the model thinks (the same names the server gives the chat's picker). */
@@ -103,6 +120,22 @@ const EFFORT_NAMES: Record<string, string> = { minimal: "Fastest", low: "Quick",
 export const effortName = (e: string) => EFFORT_NAMES[e] ?? (e ? e[0].toUpperCase() + e.slice(1) : e);
 export const formatSize = (n?: number) =>
   n == null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+/** Micro-dollars as money: $12.50, $0.01; an amount that isn't whole cents keeps its digits ($0.0153). */
+export function dollars(micros: number) {
+  const cents = micros % 10_000 === 0;
+  return `$${(micros / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: cents ? 2 : 6 })}`;
+}
+/** Dollars a person typed ("12.50", "$1,000") as micro-dollars: null for nothing, NaN for anything else. */
+export function toMicros(text: string): number | null {
+  const t = text.trim().replace(/^\$/, "").replace(/,/g, "");
+  if (!t) return null;
+  return /^\d+(\.\d{0,6})?$/.test(t) ? Math.round(Number(t) * 1_000_000) : NaN;
+}
+/** Micro-dollars as a value for a dollars field ("12.50", "0.0335"; "" for null). */
+export const toDollars = (micros: number | null) => (micros == null ? "" : dollars(micros).slice(1).replace(/,/g, ""));
+/** "January 1", from an ISO day such as 2027-01-01 (no shift through the browser's timezone). */
+export const dayName = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 /** URL of a workspace file: opened in the browser, or downloaded. */
 export const rawUrl = (path: string, download = false) => `/api/files/raw?path=${encodeURIComponent(path)}${download ? "&download=true" : ""}`;
 

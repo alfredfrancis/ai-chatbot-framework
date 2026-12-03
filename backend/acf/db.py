@@ -86,6 +86,8 @@ class User(Base):
     # Set by an admin's password reset: the next sign-in must choose a new password before anything else.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # stamped at most every few minutes
+    # Their monthly budget in micro-dollars, set by an admin; null = the company's default (see acf.budget).
+    budget_micros: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Per-user model settings (see acf.models); empty values fall back to server defaults.
     # The default model: provider + model id (empty model = the server's default model).
     llm_provider: Mapped[str] = mapped_column(String(64), default="")
@@ -216,7 +218,7 @@ class Task(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    last_status: Mapped[str] = mapped_column(String(20), default="")  # ok | error | running | stopped
+    last_status: Mapped[str] = mapped_column(String(20), default="")  # ok | error | running | stopped | blocked: budget
     last_chat_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     project_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # its runs are chats in it
     # The model ("provider:model") its runs use; "" = the user's default. E.g. a small local model for background jobs.

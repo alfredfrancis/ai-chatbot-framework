@@ -305,7 +305,9 @@ async def test_admins_see_metadata_only(people):
     page = (await admin.client.get("/api/admin/users", params={"q": "maya fern"})).json()
     assert page["total"] == 1
     (row,) = page["users"]
-    assert set(row) == {"id", "email", "name", "role", "status", "created_at", "last_active_at", "must_change_password"}
+    metadata = {"id", "email", "name", "role", "status", "created_at", "last_active_at", "must_change_password"}
+    budgets = {"budget_micros", "spent_micros", "allowance_micros"}  # what they may spend and spent this month
+    assert set(row) == metadata | budgets
     assert row["id"] == maya.id and row["status"] == "active" and row["last_active_at"]
 
 

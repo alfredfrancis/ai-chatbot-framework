@@ -1,0 +1,306 @@
+"""Monthly budgets (acf.budget): who may still start billed work this month, and where that is enforced."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from datetime import datetime
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from acf import budget, scheduler, usage
+from acf.agent import titles
+from acf.db import AdminEvent, Chat, Message, Task, UsageEvent, User, session_scope, utcnow
+from tests.acp_client import acp_connect
+from tests.conftest import DOLLAR, prompt, send, spend
+from tests.fakes import fake_llm
+
+
+def set_own_budget(user_id: int, micros: int | None) -> None:
+    with session_scope() as db:
+        db.get(User, user_id).budget_micros = micros
+
+
+def model_calls() -> int:
+    return len(fake_llm.REQUESTS)
+
+
+async def new_chat(client) -> int:
+    return (await client.post("/api/chats", json={})).json()["id"]
+
+
+def stored(chat_id: int) -> list[tuple[str, str]]:
+    with session_scope() as db:
+        return [(m.role, m.content) for m in db.query(Message).filter_by(chat_id=chat_id).order_by(Message.id)]
+
+
+# ------------------------------------------------------------------ the budget
+
+
+async def test_budgets_are_off_until_the_company_sets_a_default(client, user, org):
+    spend(user["id"], 1000 * DOLLAR)
+    set_own_budget(user["id"], 1)  # an override alone doesn't turn budgets on
+    assert (await client.get("/api/budget/me")).json()["state"] == "off"
+    turn = await send(client, await new_chat(client), "hello")
+    assert turn.stop_reason == "end_turn" and turn.final == "Echo: hello"
+
+
+async def test_a_persons_budget_is_their_own_else_the_default(client, user, org):
+    org(default=10 * DOLLAR)
+    me = (await client.get("/api/budget/me")).json()
+    assert (me["state"], me["allowance_micros"], me["spent_micros"]) == ("ok", 10 * DOLLAR, 0)
+    set_own_budget(user["id"], 3 * DOLLAR)
+    assert (await client.get("/api/budget/me")).json()["allowance_micros"] == 3 * DOLLAR
+    set_own_budget(user["id"], None)
+    assert (await client.get("/api/budget/me")).json()["allowance_micros"] == 10 * DOLLAR
+
+
+async def test_warn_from_80_percent(client, user, org):
+    org(default=10 * DOLLAR)
+    spend(user["id"], 7_990_000)
+    assert (await client.get("/api/budget/me")).json()["state"] == "ok"
+    spend(user["id"], 10_000)
+    me = (await client.get("/api/budget/me")).json()
+    assert (me["state"], me["percent"]) == ("warn", 80)
+    assert me["message"].startswith("You've used 80% of your monthly budget. It resets on ")
+    turn = await send(client, await new_chat(client), "hello")  # a warning doesn't stop anything
+    assert turn.final == "Echo: hello"
+
+
+async def test_spend_paid_by_the_users_own_key_doesnt_count(client, user, org):
+    org(default=DOLLAR)
+    spend(user["id"], 5 * DOLLAR, billed=False)
+    assert (await client.get("/api/budget/me")).json()["state"] == "ok"
+
+
+async def test_at_100_percent_a_prompt_is_refused_without_a_model_call(client, user, org):
+    org(default=DOLLAR)
+    spend(user["id"], DOLLAR)
+    chat_id = await new_chat(client)
+    calls = model_calls()
+    turn = await send(client, chat_id, "hello")
+    assert model_calls() == calls
+    assert turn.stop_reason == "refusal" and turn.error is None and turn.texts == []
+    month = budget.check(user["id"]).month
+    expected = f"You've used your $1.00 budget for {month:%B}. It resets on "
+    assert len(turn.notices) == 1 and turn.notices[0].startswith(expected)
+    # The message stays in the chat, with a note that says why it got no answer.
+    assert stored(chat_id) == [("user", "hello"), ("note", turn.notices[0])]
+    me = (await client.get("/api/budget/me")).json()
+    assert (me["state"], me["percent"], me["message"]) == ("blocked", 100, turn.notices[0])
+    with session_scope() as db:
+        assert db.scalar(select(UsageEvent.id).where(UsageEvent.chat_id == chat_id)) is None
+
+
+async def test_a_message_sent_while_blocked_is_refused_again_and_a_raised_budget_lets_it_through(client, user, org):
+    org(default=DOLLAR)
+    spend(user["id"], DOLLAR)
+    chat_id = await new_chat(client)
+    async with acp_connect(client) as acp:
+        assert (await prompt(acp, chat_id, "first")).stop_reason == "refusal"
+        assert (await prompt(acp, chat_id, "second")).stop_reason == "refusal"
+        set_own_budget(user["id"], 2 * DOLLAR)
+        turn = await prompt(acp, chat_id, "show messages")
+    assert turn.stop_reason == "end_turn"
+    assert "first" in turn.final and "second" in turn.final  # what was refused is still in the conversation
+
+
+async def test_the_company_cap_blocks_everyone(client, user, org):
+    org(default=100 * DOLLAR, cap=usage.org_month_spend(utcnow()) + DOLLAR)
+    assert (await client.get("/api/budget/me")).json()["state"] == "ok"
+    spend(user["id"], DOLLAR)  # the user is far from their own budget; the company is at its cap
+    me = (await client.get("/api/budget/me")).json()
+    assert (me["state"], me["company_capped"]) == ("blocked", True)
+    assert me["message"].startswith("Your company has reached its AI spending limit for ")
+    turn = await send(client, await new_chat(client), "hello")
+    assert turn.stop_reason == "refusal" and turn.notices == [me["message"]]
+
+
+async def test_a_reply_under_way_finishes_and_what_it_costs_counts(client, user, org):
+    org(default=1)  # one micro-dollar: the turn may start (nothing spent yet), its first call spends it all
+    chat_id = await new_chat(client)
+    turn = await send(client, chat_id, "run: echo hi")  # a tool call, then the answer: two model calls
+    assert turn.stop_reason == "end_turn" and turn.final.startswith("Result: hi")
+    me = (await client.get("/api/budget/me")).json()
+    assert me["state"] == "blocked" and me["spent_micros"] > 1
+    assert (await send(client, chat_id, "hello")).stop_reason == "refusal"
+
+
+async def test_a_sub_agent_doesnt_start_once_the_budget_is_spent(client, user, org):
+    org(default=1)
+    args = {"description": "Job", "prompt": "hello"}
+    turn = await send(client, await new_chat(client), f"tool: agent {json.dumps(args)}")
+    (result,) = turn.results
+    assert result["status"] == "failed"
+    assert result["text"].startswith("The sub-agent could not finish: You've used your $0.000001 budget for ")
+    assert turn.stop_reason == "end_turn"  # the main agent read the refusal and answered
+    with session_scope() as db:
+        assert (
+            db.scalar(select(UsageEvent.id).where(UsageEvent.user_id == user["id"], UsageEvent.source == "subagent"))
+            is None
+        )
+
+
+async def test_a_blocked_task_run_is_marked_and_opens_no_chat(client, user, org):
+    org(default=DOLLAR)
+    spend(user["id"], DOLLAR)
+    task = (await client.post("/api/tasks", json={"name": "Daily", "prompt": "hi", "schedule": "0 9 * * *"})).json()
+    r = (await client.post(f"/api/tasks/{task['id']}/run")).json()
+    assert r == {"chat_id": None, "status": "blocked: budget"}
+    (listed,) = [t for t in (await client.get("/api/tasks")).json() if t["id"] == task["id"]]
+    assert listed["last_status"] == "blocked: budget" and listed["last_run_at"] and listed["enabled"]
+    with session_scope() as db:
+        assert db.query(Chat).filter_by(task_id=task["id"]).count() == 0
+    # With budget again, the next run goes ahead.
+    set_own_budget(user["id"], 2 * DOLLAR)
+    chat_id = await scheduler.run_task(task["id"])
+    assert chat_id is not None
+    with session_scope() as db:
+        assert db.get(Task, task["id"]).last_status == "ok"
+
+
+async def test_a_due_task_of_a_blocked_user_is_marked_on_the_schedulers_tick(client, user, org):
+    org(default=DOLLAR)
+    spend(user["id"], DOLLAR)
+    task = (await client.post("/api/tasks", json={"name": "Hourly", "prompt": "hi", "schedule": "0 * * * *"})).json()
+    with session_scope() as db:
+        db.get(Task, task["id"]).next_run_at = utcnow()
+    assert task["id"] in await scheduler.tick()
+    for _ in range(100):
+        with session_scope() as db:
+            if db.get(Task, task["id"]).last_status:
+                break
+        await asyncio.sleep(0.02)
+    with session_scope() as db:
+        assert db.get(Task, task["id"]).last_status == "blocked: budget"
+
+
+async def test_housekeeping_is_skipped_while_blocked(client, user, org):
+    org(default=DOLLAR)
+    spend(user["id"], DOLLAR)
+    chat_id = await new_chat(client)
+    with session_scope() as db:
+        me = db.get(User, user["id"])
+    calls = model_calls()
+    await titles._name(me, chat_id, "first message", "a reply")
+    assert model_calls() == calls
+
+
+async def test_a_month_runs_in_the_companys_timezone(client, user, org):
+    org(default=10 * DOLLAR, timezone="Pacific/Auckland")  # UTC+13 in December
+    spend(user["id"], DOLLAR, at=datetime(2026, 11, 30, 10, 59))  # 23:59 on 30 November in Auckland
+    spend(user["id"], 2 * DOLLAR, at=datetime(2026, 11, 30, 11, 0))  # midnight, 1 December in Auckland
+    december = budget.check(user["id"], now=datetime(2026, 12, 15))
+    assert (december.spent_micros, str(december.month), str(december.resets_on)) == (
+        2 * DOLLAR,
+        "2026-12-01",
+        "2027-01-01",
+    )
+    november = budget.check(user["id"], now=datetime(2026, 11, 30, 10, 0))
+    assert (november.spent_micros, str(november.month)) == (DOLLAR, "2026-11-01")
+    org(default=10 * DOLLAR, timezone="UTC")  # in UTC both calls were in November
+    assert budget.check(user["id"], now=datetime(2026, 12, 15)).spent_micros == 0
+    assert budget.check(user["id"], now=datetime(2026, 11, 30, 12)).spent_micros == 3 * DOLLAR
+
+
+# ------------------------------------------------------------------ the user's own keys
+
+
+async def test_own_keys_are_free_and_never_blocked_while_the_company_allows_them(client, user, org):
+    org(default=DOLLAR, allow_user_keys=True)
+    spend(user["id"], DOLLAR)
+    r = await client.put("/api/settings/providers/anthropic", json={"base_url": "", "api_key": "my-own-key"})
+    assert r.status_code == 200 and r.json()["user_keys"] is True
+    turn = await send(client, await new_chat(client), "hello")
+    assert turn.final == "Echo: hello"
+    with session_scope() as db:
+        row = db.scalars(
+            select(UsageEvent).where(UsageEvent.user_id == user["id"]).order_by(UsageEvent.id.desc())
+        ).first()
+        assert not row.billed
+
+
+async def test_own_keys_are_refused_and_unused_when_the_company_turns_them_off(client, user, org):
+    r = await client.put("/api/settings/providers/anthropic", json={"base_url": "", "api_key": "my-own-key"})
+    assert r.status_code == 200  # budgets are off: keys are the user's business
+    org(default=DOLLAR)  # budgets on; own keys off (the default)
+    settings = (await client.get("/api/settings")).json()
+    assert settings["user_keys"] is False
+    r = await client.put("/api/settings/providers/openai", json={"base_url": "", "api_key": "another-key"})
+    assert r.status_code == 403 and "own API keys are turned off" in r.json()["detail"]
+    # The stored key stays stored but isn't sent: the call is the company's, billed, and counts.
+    fake_llm.REQUESTS.clear()
+    assert (await send(client, await new_chat(client), "hello")).final == "Echo: hello"
+    sent = fake_llm.REQUESTS[-1]["headers"]
+    assert (sent.get("x-api-key") or sent.get("authorization", "").removeprefix("Bearer ")) == "test-key"
+    with session_scope() as db:
+        row = db.scalars(select(UsageEvent).where(UsageEvent.user_id == user["id"])).one()
+        assert row.billed and row.cost_micros > 0
+        assert "my-own-key" in db.get(User, user["id"]).llm_connections
+    spend(user["id"], DOLLAR)
+    assert (await send(client, await new_chat(client), "hello")).stop_reason == "refusal"
+
+
+# ------------------------------------------------------------------ the admin's side
+
+
+@pytest.fixture
+async def admin_client(client, org):
+    from acf.main import create_app
+
+    c = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://test", timeout=120)
+    email = f"budget-admin-{time.time_ns()}@example.com"
+    r = await c.post("/api/auth/signup", json={"email": email, "password": "correct horse", "name": "Ada"})
+    with session_scope() as db:
+        db.get(User, r.json()["user"]["id"]).role = "owner"
+    yield c
+    await c.aclose()
+
+
+async def test_an_admin_sets_the_budgets_and_each_change_is_logged(client, user, admin_client):
+    r = await client.put("/api/admin/budgets", json={"default_budget_micros": DOLLAR})
+    assert r.status_code == 403
+    r = await admin_client.put(
+        "/api/admin/budgets", json={"default_budget_micros": 5 * DOLLAR, "company_cap_micros": None}
+    )
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert (got["default_budget_micros"], got["company_cap_micros"], got["allow_user_keys"]) == (
+        5 * DOLLAR,
+        None,
+        False,
+    )
+    for bad in (
+        {"default_budget_micros": -1},
+        {"company_cap_micros": budget.MAX_MICROS + 1},
+        {"default_budget_micros": "x"},
+    ):
+        assert (await admin_client.put("/api/admin/budgets", json=bad)).status_code == 422
+    r = await admin_client.put(f"/api/admin/users/{user['id']}/budget", json={"budget_micros": 2 * DOLLAR})
+    assert r.status_code == 200 and r.json()["budget_micros"] == 2 * DOLLAR
+    assert (
+        await admin_client.put(f"/api/admin/users/{user['id']}/budget", json={"budget_micros": -5})
+    ).status_code == 422
+    spend(user["id"], 1_500_000)
+    people = (await admin_client.get("/api/admin/users", params={"q": user["email"]})).json()["users"]
+    assert [(p["spent_micros"], p["allowance_micros"], p["budget_micros"]) for p in people] == [
+        (1_500_000, 2 * DOLLAR, 2 * DOLLAR)
+    ]
+    with session_scope() as db:
+        events = db.query(AdminEvent).filter(AdminEvent.action.in_(("budgets_changed", "budget_changed")))
+        mine = [
+            (e.action, e.details["to"])
+            for e in events.order_by(AdminEvent.id)
+            if e.action == "budgets_changed" or e.target_user_id == user["id"]
+        ]
+    assert mine[-2:] == [
+        (
+            "budgets_changed",
+            {"default_budget_micros": 5 * DOLLAR, "company_cap_micros": None, "allow_user_keys": False},
+        ),
+        ("budget_changed", 2 * DOLLAR),
+    ]
+    assert (await admin_client.get("/api/admin/budgets")).json()["company_spent_micros"] >= 1_500_000

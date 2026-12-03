@@ -64,7 +64,7 @@ class LLMConfig:
         s = config.settings
         key = model or models.user_default(user)
         provider, model_id = models.split(key)
-        conn = models.connections(user).get(provider, {})
+        conn = models.in_use(user).get(provider, {})
         own_key, own_url = conn.get("api_key", ""), conn.get("base_url", "")
         server_address = models.uses_server_key(provider, own_url)
         if server_address:  # empty server key: the provider library's own credentials

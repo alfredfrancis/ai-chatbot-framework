@@ -27,7 +27,7 @@ from sqlalchemy import func, or_, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from acf import workspace
+from acf import budget, usage, workspace
 from acf.auth import Role, allowed_domains, hash_password, rank, sign_out_everywhere, signup_mode
 from acf.db import ORG_ID, AcpToken, AdminEvent, Organization, User, session_scope, utcnow
 
@@ -44,6 +44,8 @@ Action = Literal[
     "invite_revoked",
     "invite_accepted",
     "signup_domains_changed",
+    "budgets_changed",
+    "budget_changed",
 ]
 
 
@@ -71,18 +73,27 @@ def person(u: User) -> dict[str, Any]:
         "created_at": _iso(u.created_at),
         "last_active_at": _iso(u.last_seen_at),
         "must_change_password": u.must_change_password,
+        "budget_micros": u.budget_micros,  # their own monthly budget; null = the company's default
     }
 
 
 def search(db: Session, q: str, offset: int, limit: int) -> dict[str, Any]:
-    """A page of accounts, by name then email, whose name or email contains `q` (any case)."""
+    """A page of accounts, by name then email, whose name or email contains `q` (any case), each with what they
+    spent this month and what they may spend (null while budgets are off)."""
     query = db.query(User)
     if q.strip():
         like = "%" + q.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         query = query.filter(or_(func.lower(User.name).like(like, escape="\\"), User.email.like(like, escape="\\")))
     total = query.count()
     rows = query.order_by(func.lower(User.name), User.email).offset(offset).limit(limit).all()
-    return {"users": [person(u) for u in rows], "total": total, "offset": offset, "limit": limit}
+    now = utcnow()
+    pol, (start, _) = budget.policy(db), usage.month(now)
+    spent = usage.month_spend_by_user([u.id for u in rows], now)
+    users = [
+        {**person(u), "spent_micros": spent[u.id], "allowance_micros": budget.allowance(db, u, start, pol)}
+        for u in rows
+    ]
+    return {"users": users, "total": total, "offset": offset, "limit": limit}
 
 
 # ------------------------------------------------------------------ rules
@@ -250,6 +261,42 @@ def set_allowed_domains(db: Session, actor: User, raw: list[str]) -> None:
         return
     org.settings = {**(org.settings or {}), "allowed_domains": domains}  # a new dict: JSON columns track assignment
     record(db, actor, "signup_domains_changed", None, **{"from": ", ".join(before), "to": ", ".join(domains)})
+
+
+def set_budgets(db: Session, actor: User, new: budget.Policy) -> None:
+    """The company's default budget, its cap, and whether people may use their own keys."""
+    lock(db)
+    org = db.get(Organization, ORG_ID)
+    assert org is not None
+    old = budget.Policy.of(org.settings)
+    if new == old:
+        return
+    org.settings = {**(org.settings or {}), **new.settings()}  # a new dict: the ORM doesn't see changes inside one
+    record(db, actor, "budgets_changed", None, **{"from": old.settings(), "to": new.settings()})
+
+
+def set_budget(db: Session, actor: User, target: User, micros: int | None) -> None:
+    """A person's own monthly budget; None goes back to the company's default."""
+    _may_manage(actor, target)
+    if target.budget_micros == micros:
+        return
+    record(db, actor, "budget_changed", target, **{"from": target.budget_micros, "to": micros})
+    target.budget_micros = micros
+
+
+def budgets(db: Session) -> dict[str, Any]:
+    """The company's budget settings, and what everyone spent together this month."""
+    now = utcnow()
+    org = db.get(Organization, ORG_ID)
+    start, end = usage.month(now)
+    return {
+        **budget.Policy.of(org.settings if org else None).settings(),
+        "company_spent_micros": usage.org_month_spend(now),
+        "timezone": org.timezone if org else "UTC",
+        "month": budget.local_day(start).isoformat(),
+        "resets_on": budget.local_day(end).isoformat(),
+        "max_micros": budget.MAX_MICROS,
+    }
 
 
 # ------------------------------------------------------------------ effects (after the change is committed)

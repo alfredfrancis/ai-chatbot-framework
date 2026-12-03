@@ -162,6 +162,18 @@ def month_spend(user_id: int, now: datetime) -> int:
         return int(db.scalar(q.where(UsageEvent.user_id == user_id, *_billed_in(now))))
 
 
+def month_spend_by_user(user_ids: list[int], now: datetime) -> dict[int, int]:
+    """What each of these users spent in the month of `now`, in micro-dollars (billed calls only), in one query."""
+    if not user_ids:
+        return {}
+    with session_scope() as db:
+        q = select(UsageEvent.user_id, func.sum(UsageEvent.cost_micros)).where(
+            UsageEvent.user_id.in_(user_ids), *_billed_in(now)
+        )
+        found = {u: int(c) for u, c in db.execute(q.group_by(UsageEvent.user_id))}
+    return {u: found.get(u, 0) for u in user_ids}
+
+
 def org_month_spend(now: datetime, org_id: int = 1) -> int:
     """What the company spent in the month of `now`, in micro-dollars (billed calls only)."""
     with session_scope() as db:

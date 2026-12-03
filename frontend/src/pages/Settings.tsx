@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, effortName, type ModelEntry, type ProviderEntry, type Settings } from "../api";
+import { api, dayName, dollars, effortName, type ModelEntry, type ProviderEntry, type Settings } from "../api";
 import { Toggle } from "../components/Toggle";
 import { PageHeader, Topbar, useApp } from "../App";
 
@@ -224,24 +224,26 @@ function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: S
     e.preventDefault();
     add.run(async () => { onSaved(await api.post<Settings>("/settings/models", { provider: p.id, id: modelId.trim() })); setModelId(""); });
   };
-  const status = p.has_api_key ? "Your key is saved" : serverKey ? "Uses the server's key" : "Needs an API key before its models can answer";
+  const own = s.user_keys; // false: the company pays, and people's own keys are off (a saved one stays saved, unused)
+  const status = !own ? (serverKey ? "Uses your company's key" : p.has_api_key ? "Your saved key is turned off" : "Not available here")
+    : p.has_api_key ? "Your key is saved" : serverKey ? "Uses the server's key" : "Needs an API key before its models can answer";
   return (
     <section className="list provider" aria-label={p.name}>
       <div className="lrow provider-head">
         <div className="grow">
           <h3 className="title">{p.name}</h3>
           <div className="meta row-flex wrap">
-            {!ready && <span className="badge warning">No API key</span>}
+            {!ready && own && <span className="badge warning">No API key</span>}
             <span>{status}{p.base_url ? ` · ${p.base_url}` : ""}</span>
           </div>
         </div>
         <div className="side">
           {key.msg && <span className="hint" role="status">{key.msg}</span>}
-          <button type="button" className={`btn sm${editing ? " on" : ""}`} aria-expanded={editing} onClick={() => setEditing(!editing)}>
+          {own && <button type="button" className={`btn sm${editing ? " on" : ""}`} aria-expanded={editing} onClick={() => setEditing(!editing)}>
             {p.has_api_key ? "Change key" : serverKey ? "Use my own key" : "Add key"}
-          </button>
+          </button>}
         </div>
-        {editing && (
+        {editing && own && (
           <form className="row-panel" onSubmit={saveKey} aria-label={`${p.name} key`}>
             <div className="field">
               <label htmlFor={`key-${p.id}`}>{p.name} API key</label>
@@ -296,6 +298,7 @@ function Providers({ s, onSaved }: { s: Settings; onSaved: Update }) {
       <div>
         <h2 id="providers-title">Providers</h2>
         <p className="lead">Switch on the models you want to pick from in chats. A provider's models answer once it has an API key.</p>
+        {!s.user_keys && <p className="hint" data-testid="own-keys-off">Your company pays for AI here, so your own API keys are turned off.</p>}
       </div>
       {listed.map((p) => <Provider key={p.id} p={p} s={s} onSaved={onSaved} startOpen={extra.includes(p.id)} />)}
       {more.length > 0 && (
@@ -310,7 +313,7 @@ function Providers({ s, onSaved }: { s: Settings; onSaved: Update }) {
 }
 
 export default function SettingsPage() {
-  const { user, signOut } = useApp();
+  const { user, signOut, budget } = useApp();
   const [s, setS] = useState<Settings | null>(null);
   const [current, setCurrent] = useState(SECTIONS[0].id);
   const page = useRef<HTMLDivElement>(null);
@@ -389,6 +392,16 @@ export default function SettingsPage() {
               </div>
               <button className="btn" onClick={signOut}>Sign out</button>
             </div>
+            {budget && budget.state !== "off" && budget.allowance_micros != null && budget.resets_on && (
+              <div className="lrow" data-testid="your-budget">
+                <div className="grow">
+                  <div className="title">Your budget</div>
+                  <div className="meta">
+                    {dollars(budget.spent_micros)} of {dollars(budget.allowance_micros)} spent this month · Resets on {dayName(budget.resets_on)}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           {version && <p className="hint" data-testid="app-version">AI Chatbot Framework {version}</p>}
         </section>

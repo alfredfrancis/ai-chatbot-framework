@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { api, ApiError, ROLES, type AdminEvent, type Invite, type Page, type Person, type Role, type SigninSettings } from "../api";
+import { api, ApiError, dayName, dollars, ROLES, toDollars, toMicros, type AdminEvent, type BudgetSettings, type Invite, type Page, type Person, type Role, type SigninSettings } from "../api";
 import { Dialog } from "../components/Dialog";
 import { IconDownload, IconPlus } from "../components/icons";
 import { Toggle } from "../components/Toggle";
@@ -8,6 +8,7 @@ import { MoreMenu, type MenuItem } from "../components/Menu";
 import { PageHeader, Topbar, useApp } from "../App";
 
 const PAGE = 50;
+const MAX_MICROS = 10 ** 13; // the server's limit for a budget or the company's cap ($10,000,000)
 const ROLE_NAME: Record<Role, string> = { member: "Member", admin: "Admin", owner: "Owner" };
 const article = (role: Role) => (role === "admin" || role === "owner" ? "an" : "a");
 
@@ -29,6 +30,7 @@ function AdminTabs() {
   return (
     <nav className="seg admin-tabs" aria-label="Admin">
       <NavLink to="/admin/people" className={tab}>People</NavLink>
+      <NavLink to="/admin/budgets" className={tab}>Budgets</NavLink>
       <NavLink to="/admin/sign-in" className={tab}>Sign-in</NavLink>
       <NavLink to="/admin/log" className={tab}>Admin log</NavLink>
     </nav>
@@ -77,8 +79,27 @@ function AdminFrame({ title, lead, actions, children }: { title: string; lead: s
   );
 }
 
+/** Dollars typed into a budget field: micro-dollars, null for empty, or why it can't be used. */
+function amount(text: string, max: number): number | null | string {
+  const micros = toMicros(text);
+  if (micros !== null && Number.isNaN(micros)) return "Enter an amount in dollars, like 25 or 12.50.";
+  if (micros !== null && micros > max) return `Enter at most ${dollars(max)}.`;
+  return micros;
+}
+
+/** A dollars field: "$" before the number, typed as text so "12.50" stays as written. */
+function MoneyInput({ id, value, onChange, placeholder }: { id: string; value: string; onChange: (v: string) => void; placeholder: string }) {
+  return (
+    <span className="money">
+      <span className="unit" aria-hidden="true">$</span>
+      <input id={id} className="input" inputMode="decimal" autoComplete="off" maxLength={20} value={value} placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)} />
+    </span>
+  );
+}
+
 type Ask =
-  | { kind: "deactivate" | "reset" | "sign-out" | "delete" | "owner"; person: Person }
+  | { kind: "deactivate" | "reset" | "sign-out" | "delete" | "owner" | "budget"; person: Person }
   | { kind: "password"; person: Person; password: string };
 
 export function PeoplePage() {
@@ -131,6 +152,7 @@ export function PeoplePage() {
       }
     }
     const manages = me.role === "owner" || ROLES.indexOf(p.role) < ROLES.indexOf(me.role);
+    if (manages) out.push({ label: "Set budget", onSelect: () => { setTyped(toDollars(p.budget_micros)); setAsk({ kind: "budget", person: p }); } });
     if (manages && p.id !== me.id) {
       out.push({ label: "Reset password", onSelect: () => setAsk({ kind: "reset", person: p }) });
       out.push({ label: "Sign out everywhere", onSelect: () => setAsk({ kind: "sign-out", person: p }) });
@@ -142,6 +164,7 @@ export function PeoplePage() {
     return out;
   };
 
+  const budgetValue = ask?.kind === "budget" ? amount(typed, MAX_MICROS) : null;
   const confirm = async () => {
     if (!ask) return;
     const p = ask.person;
@@ -149,6 +172,13 @@ export function PeoplePage() {
     else if (ask.kind === "deactivate") { close(); await act(() => api.post(`/admin/users/${p.id}/deactivate`), `${name(p)} is deactivated and signed out.`); }
     else if (ask.kind === "sign-out") { close(); await act(() => api.post(`/admin/users/${p.id}/sign-out`), `${name(p)} is signed out everywhere.`); }
     else if (ask.kind === "delete") { close(); await act(() => api.del(`/admin/users/${p.id}`, { confirm: typed }), `${name(p)}'s account is deleted.`); }
+    else if (ask.kind === "budget") {
+      const micros = budgetValue;
+      if (typeof micros === "string") return;
+      close();
+      await act(() => api.put(`/admin/users/${p.id}/budget`, { budget_micros: micros }),
+        micros === null ? `${name(p)} has the company's default budget.` : `${name(p)}'s budget is ${dollars(micros)} a month.`);
+    }
     else if (ask.kind === "reset") {
       setError(""); setMsg("");
       try {
@@ -185,10 +215,10 @@ export function PeoplePage() {
         <div className="table-wrap">
           <table className="table people">
             <thead>
-              <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last active</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+              <tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">This month</th><th scope="col">Last active</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody>
-              {page.users.length === 0 && <tr><td colSpan={5} className="empty">{q ? `No one matches “${q}”.` : "No one has an account yet."}</td></tr>}
+              {page.users.length === 0 && <tr><td colSpan={6} className="empty">{q ? `No one matches “${q}”.` : "No one has an account yet."}</td></tr>}
               {page.users.map((p) => {
                 const menu = items(p);
                 return (
@@ -198,6 +228,10 @@ export function PeoplePage() {
                     <td className="status">
                       {p.status === "active" ? <span className="badge success">Active</span> : <span className="badge warning">Deactivated</span>}
                       {p.must_change_password && p.status === "active" && <span className="badge plain">New password due</span>}
+                    </td>
+                    <td className="spend" data-testid="spend" title="Spent this month">
+                      {dollars(p.spent_micros ?? 0)}{p.allowance_micros != null && <span className="of"> of {dollars(p.allowance_micros)}</span>}<span className="sr-only"> spent this month</span>
+                      {p.budget_micros != null && p.allowance_micros != null && <span className="badge plain">Own budget</span>}
                     </td>
                     <td className="when">{p.last_active_at ? <time dateTime={p.last_active_at} title={fullDate(p.last_active_at)}>{ago(p.last_active_at)}</time> : "Never"}</td>
                     <td className="actions">{menu.length > 0 && <MoreMenu label={`Actions for ${name(p)}`} items={menu} />}</td>
@@ -249,6 +283,18 @@ export function PeoplePage() {
           <p>Give it to them in person or by phone. It won't be shown again.</p>
         </Dialog>
       )}
+      {ask?.kind === "budget" && (
+        <Dialog title={`Monthly budget for ${name(ask.person)}`} onClose={close}
+          actions={<>{cancel}<button type="button" className="btn primary" disabled={typeof budgetValue === "string"} onClick={confirm}>Save budget</button></>}>
+          <div className="field">
+            <label htmlFor="person-budget">Budget per month</label>
+            <MoneyInput id="person-budget" value={typed} onChange={setTyped} placeholder="Company default" />
+            <span className={typeof budgetValue === "string" ? "hint error" : "hint"} role={typeof budgetValue === "string" ? "alert" : undefined}>
+              {typeof budgetValue === "string" ? budgetValue : "Leave empty to use the company's default."}
+            </span>
+          </div>
+        </Dialog>
+      )}
       {ask?.kind === "delete" && (
         <Dialog alert title={`Delete ${name(ask.person)}?`} onClose={close}
           actions={<>{cancel}<button type="button" className="btn danger" disabled={typed.trim().toLowerCase() !== ask.person.email} onClick={confirm}>Delete account</button></>}>
@@ -263,8 +309,16 @@ export function PeoplePage() {
   );
 }
 
-const ACTION: Record<string, (d: Record<string, string>) => string> = {
+const money = (v: unknown) => (typeof v === "number" ? dollars(v) : null);
+const ACTION: Record<string, (d: Record<string, unknown>) => string> = {
   role_changed: (d) => `Changed role from ${ROLE_NAME[d.from as Role] ?? d.from} to ${ROLE_NAME[d.to as Role] ?? d.to}`,
+  budget_changed: (d) => (money(d.to) ? `Set the monthly budget to ${money(d.to)}` : "Set the monthly budget to the company's default"),
+  budgets_changed: (d) => {
+    const to = (d.to ?? {}) as { default_budget_micros?: number | null; company_cap_micros?: number | null; allow_user_keys?: boolean };
+    if (to.default_budget_micros == null) return "Turned budgets off";
+    const cap = money(to.company_cap_micros);
+    return `Set budgets: ${money(to.default_budget_micros)} per person${cap ? `, ${cap} for the company` : ""}${to.allow_user_keys ? ", own keys allowed" : ""}`;
+  },
   deactivated: () => "Deactivated the account",
   reactivated: () => "Reactivated the account",
   password_reset: () => "Reset the password",
@@ -275,6 +329,83 @@ const ACTION: Record<string, (d: Record<string, string>) => string> = {
   invite_accepted: () => "Joined with an invite",
   signup_domains_changed: (d) => (d.to ? `Limited sign-ups to ${d.to}` : "Opened sign-ups to any email address"),
 };
+
+export function BudgetsPage() {
+  const [b, setB] = useState<BudgetSettings | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [error, setError] = useState("");
+  const [msg, setMsg] = useState("");
+  const [perPerson, setPerPerson] = useState("");
+  const [cap, setCap] = useState("");
+  const [ownKeys, setOwnKeys] = useState(false);
+  const show = (x: BudgetSettings) => {
+    setB(x);
+    setPerPerson(toDollars(x.default_budget_micros));
+    setCap(toDollars(x.company_cap_micros));
+    setOwnKeys(x.allow_user_keys);
+  };
+  useEffect(() => {
+    api.get<BudgetSettings>("/admin/budgets").then(show)
+      .catch((e) => { if (e instanceof ApiError && e.status === 403) setForbidden(true); else setError(e.message); });
+  }, []);
+  const lead = "What each person may spend on AI in a month, paid by the company.";
+  if (forbidden) return <AdminFrame title="Budgets" lead={lead}><NotAllowed /></AdminFrame>;
+  if (!b) return <AdminFrame title="Budgets" lead={lead}>{error && <div className="banner" role="alert">{error}</div>}</AdminFrame>;
+
+  const each = amount(perPerson, b.max_micros);
+  const all = amount(cap, b.max_micros);
+  const on = each !== null;
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(""); setMsg("");
+    const wrong = [each, all].find((x) => typeof x === "string");
+    if (typeof wrong === "string") { setError(wrong); return; }
+    try {
+      show(await api.put<BudgetSettings>("/admin/budgets", { default_budget_micros: each, company_cap_micros: all, allow_user_keys: ownKeys }));
+      setMsg(each === null ? "Budgets are off." : "Budgets saved.");
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  return (
+    <AdminFrame title="Budgets" lead={lead}>
+      <p className="hint" data-testid="company-spend">
+        Your company has spent {dollars(b.company_spent_micros)} this month. Months follow its timezone ({b.timezone}); this one resets on {dayName(b.resets_on)}.
+      </p>
+      <form className="stack budgets" aria-label="Budgets" onSubmit={save}>
+        <div className="field">
+          <label htmlFor="default-budget">Monthly budget per person</label>
+          <MoneyInput id="default-budget" value={perPerson} onChange={setPerPerson} placeholder="No budgets" />
+          <span className="hint">
+            {on ? "At 80% people see a warning. At 100% new work stops until the month resets. Give someone their own budget on the People page."
+              : "Empty: budgets are off, with no limit on what anyone spends."}
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="company-cap">Company limit per month <span className="hint">(optional)</span></label>
+          <MoneyInput id="company-cap" value={cap} onChange={setCap} placeholder="No limit" />
+          <span className="hint">When everyone together reaches it, new work stops for everyone until the month resets.</span>
+        </div>
+        {on && (
+          <div className="list">
+            <div className="lrow">
+              <div className="grow">
+                <label className="title" htmlFor="own-keys">People can use their own API keys</label>
+                <div className="meta">The company doesn't pay for those calls, so the budget neither counts nor stops them.</div>
+              </div>
+              <Toggle id="own-keys" checked={ownKeys} onChange={setOwnKeys} label="People can use their own API keys" />
+            </div>
+          </div>
+        )}
+        {error && <div className="banner" role="alert">{error}</div>}
+        <div className="row-flex wrap">
+          <button type="submit" className="btn primary">Save budgets</button>
+          <span className="hint" role="status">{msg}</span>
+        </div>
+      </form>
+    </AdminFrame>
+  );
+}
 
 export function AdminLogPage() {
   const [offset, setOffset] = useState(0);

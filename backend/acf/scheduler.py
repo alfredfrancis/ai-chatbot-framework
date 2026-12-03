@@ -18,9 +18,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from croniter import croniter
 from sqlalchemy.orm import Session
 
-from acf import bus, config, logs, models, projects
+from acf import budget, bus, config, logs, models, projects
 from acf.agent import loop as agent
 from acf.db import Chat, Message, Task, User, session_scope, utcnow
+from acf.llm import LLMConfig
 
 log = logging.getLogger("acf.scheduler")
 
@@ -179,6 +180,20 @@ def _open_chat(task_id: int) -> tuple[User, int, str] | None:
         return user, chat.id, task.prompt
 
 
+BLOCKED = "blocked: budget"  # last_status of a run that didn't start: its owner's monthly budget is spent
+
+
+def _blocked(task_id: int) -> bool:
+    """Whether the task's owner has no budget left for its model this month (their own key is never stopped)."""
+    with session_scope() as db:
+        task = db.get(Task, task_id)
+        user = db.get(User, task.user_id) if task else None
+        if task is None or user is None:
+            return False
+        cfg = LLMConfig.for_user(user, task.model)
+    return budget.stops(cfg) is not None
+
+
 def _set(task_id: int, **fields: Any) -> None:
     """Write every field, even one that seems unchanged: the ORM would leave out a column set to the value
     it loaded, and recovery may change that column in between (a "running" for a new run must land)."""
@@ -193,6 +208,9 @@ async def run_task(task_id: int) -> int | None:
     if not await bus.current().lock(lock):
         return None
     try:
+        if await asyncio.to_thread(_blocked, task_id):  # no chat: a task due every minute would fill the list
+            await asyncio.to_thread(_set, task_id, last_status=BLOCKED, last_run_at=utcnow())
+            return None
         opened = await asyncio.to_thread(_open_chat, task_id)
         if opened is None:
             return None
@@ -202,11 +220,12 @@ async def run_task(task_id: int) -> int | None:
         feed, _ = await agent.start(user, chat_id, prompt)
         await asyncio.to_thread(_set, task_id, last_status="running", last_run_at=utcnow(), last_chat_id=chat_id)
         try:
-            ok = bool((await asyncio.shield(feed.wait())).get("ok"))
+            done = await asyncio.shield(feed.wait())
+            status = BLOCKED if done.get("stop_reason") == "refusal" else "ok" if done.get("ok") else "error"
         except Exception:  # noqa: BLE001
             log.exception("task %s failed", task_id)
-            ok = False
-        await asyncio.to_thread(_set, task_id, last_status="ok" if ok else "error")
+            status = "error"
+        await asyncio.to_thread(_set, task_id, last_status=status)
         return chat_id
     finally:
         await bus.current().unlock(lock)

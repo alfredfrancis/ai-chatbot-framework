@@ -30,7 +30,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage, message_to_dict
 
-from acf import bus, config
+from acf import budget, bus, config
 from acf.agent.tools import Tool, ToolContext, ToolResult, call_tool, gather_calls, tool_title
 from acf.db import Chat, Message, User, session_scope
 from acf.llm import LLMConfig, LLMError, calls_of, friendly_error, make_model, text_of, traced
@@ -171,6 +171,8 @@ async def _work(
         model = make_model(cfg).bind_tools([t.schema() for t in tools.values()])
     except LLMError as e:
         return failed(str(e))
+    if blocked := await asyncio.to_thread(budget.stops, cfg):
+        return failed(blocked.message())
     ctx = ToolContext(user.id)  # no background jobs and no sub-agents of its own
     progress(report())
 

@@ -20,6 +20,7 @@ from acf import (
     admin,
     apps,
     artifacts,
+    budget,
     bus,
     config,
     invites,
@@ -684,6 +685,7 @@ def get_settings(user: User = Depends(current_user)) -> dict:
             for p in shown
         ],
         "models": models.user_models(user),
+        "user_keys": budget.user_keys_allowed(),  # False: the company pays, and people's own keys are off
         "defaults": {
             "model": models.server_default(),
             "provider": s.llm_provider,
@@ -721,6 +723,8 @@ def put_provider(
     base_url = body.base_url.strip()
     if base_url and not base_url.startswith(("http://", "https://")):
         raise HTTPException(400, "The server address must start with http:// or https://")
+    if body.api_key and not budget.user_keys_allowed():
+        raise HTTPException(403, "Your company pays for AI here, so your own API keys are turned off.")
     u = db.get(User, user.id)
     conns = models.connections(u)
     conn = conns.get(provider, {"api_key": "", "base_url": ""})
@@ -817,6 +821,13 @@ def my_usage(user: User = Depends(current_user)) -> dict:
     """What the user's model calls cost this month, in micro-dollars: in all, by source and by model. Calls paid
     with the user's own key don't count."""
     return usage.month_breakdown(user.id, database.utcnow())
+
+
+@router.get("/budget/me")
+def my_budget(user: User = Depends(current_user)) -> dict:
+    """Where the user stands against their monthly budget: state (off, ok, warn, blocked), what they spent and
+    may spend in micro-dollars, the day it resets, and a sentence saying so."""
+    return budget.check(user.id).as_dict()
 
 
 def _acp_token_dict(row: AcpToken | None) -> dict | None:
@@ -1126,7 +1137,10 @@ async def run_task_now(
         if task.done():
             break
     chat_id = await task
-    return {"chat_id": chat_id, "status": "done"}
+    with session_scope() as s:
+        t = s.get(Task, task_id)
+        blocked = t is not None and chat_id is None and t.last_status == scheduler.BLOCKED
+    return {"chat_id": chat_id, "status": scheduler.BLOCKED if blocked else "done"}
 
 
 # ------------------------------------------------------------------ admin (see acf.admin): metadata only
@@ -1137,6 +1151,16 @@ Owner = Annotated[User, Depends(require_role("owner"))]
 
 class RoleIn(BaseModel):
     role: Role
+
+
+class BudgetIn(BaseModel):
+    budget_micros: int | None = Field(None, ge=0, le=budget.MAX_MICROS)  # None = the company's default
+
+
+class BudgetsIn(BaseModel):
+    default_budget_micros: int | None = Field(None, ge=0, le=budget.MAX_MICROS)  # None = budgets are off
+    company_cap_micros: int | None = Field(None, ge=0, le=budget.MAX_MICROS)  # None = no cap
+    allow_user_keys: bool = False
 
 
 class DeleteUserIn(BaseModel):
@@ -1170,6 +1194,26 @@ def admin_users(
 async def admin_set_role(user_id: int, body: RoleIn, actor: Owner) -> dict:
     _, target = await _change(actor, user_id, lambda db, a, t: admin.set_role(db, a, t, body.role))
     return target
+
+
+@router.put("/admin/users/{user_id}/budget")
+async def admin_set_budget(user_id: int, body: BudgetIn, actor: Admin) -> dict:
+    _, target = await _change(actor, user_id, lambda db, a, t: admin.set_budget(db, a, t, body.budget_micros))
+    return target
+
+
+@router.get("/admin/budgets")
+def admin_budgets(actor: Admin, db: Session = Depends(get_db, scope="function")) -> dict:
+    return admin.budgets(db)
+
+
+@router.put("/admin/budgets")
+def admin_set_budgets(actor: Admin, body: BudgetsIn, db: Session = Depends(get_db, scope="function")) -> dict:
+    admin.set_budgets(
+        db, actor, budget.Policy(body.default_budget_micros, body.company_cap_micros, body.allow_user_keys)
+    )
+    db.flush()
+    return admin.budgets(db)
 
 
 @router.post("/admin/users/{user_id}/deactivate")
