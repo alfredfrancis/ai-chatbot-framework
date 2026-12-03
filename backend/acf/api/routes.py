@@ -556,7 +556,7 @@ def get_settings(user: User = Depends(current_user)) -> dict:
     conns = models.connections(user)
     shown = [
         *dict.fromkeys(
-            [p for p in ("anthropic", "openai") if s.provider_allowed(p)]
+            [p for p in ("anthropic", "openai", "kado") if s.provider_allowed(p)]
             + [s.llm_provider]
             + [p for p in conns if s.provider_allowed(p)]
         )

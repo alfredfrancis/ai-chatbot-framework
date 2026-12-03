@@ -58,6 +58,7 @@ _EFFORT_FAMILIES = {
 PROVIDER_NAMES = {
     "anthropic": "Anthropic",
     "openai": "OpenAI",
+    "kado": "Kado",
     "google_genai": "Google",
     "mistralai": "Mistral",
     "groq": "Groq",
@@ -93,8 +94,9 @@ BUILTIN = [
     ModelInfo("openai", "gpt-5", "GPT-5", _OPENAI_EFFORTS, "medium"),
     ModelInfo("openai", "gpt-5-mini", "GPT-5 mini", _OPENAI_EFFORTS, "medium"),
     ModelInfo("openai", "gpt-4.1-mini", "GPT-4.1 mini"),
+    ModelInfo("kado", "kado", "Kado"),
 ]
-DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "gpt-4.1-mini"}
+DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "gpt-4.1-mini", "kado": "kado"}
 
 
 def split(key: str) -> tuple[str, str]:

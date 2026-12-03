@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 
 let n = 0;
-const SHOTS = new URL("../../docs/screenshots/e2e/", import.meta.url).pathname;
+const SHOTS = fileURLToPath(new URL("../../docs/screenshots/e2e/", import.meta.url));
 mkdirSync(SHOTS, { recursive: true });
 
 /** Save a screenshot of the current state into docs/screenshots/e2e/<name>.png. */
@@ -46,7 +47,7 @@ export async function openSteps(page: Page, scope = page.locator("body")) {
 
 /** The app processes start-acf.sh runs (E2E_REPLICAS of them behind one address, else one), numbered from 1. */
 export const APPS = Array.from({ length: Math.max(1, Number(process.env.E2E_REPLICAS ?? 1)) }, (_, i) => i + 1);
-const CTL = process.env.E2E_CTL_DIR ?? new URL("../test-results/acf-ctl/", import.meta.url).pathname;
+const CTL = process.env.E2E_CTL_DIR ?? fileURLToPath(new URL("../test-results/acf-ctl/", import.meta.url));
 const appUrl = (n: number) => `http://127.0.0.1:${APPS.length > 1 ? 8765 + n : 8765}/api/health`;
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 

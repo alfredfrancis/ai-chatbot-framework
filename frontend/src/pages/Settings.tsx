@@ -250,14 +250,16 @@ function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: S
               <span className="hint">
                 {!p.has_api_key && !serverKey && s.defaults.has_api_key && p.id === s.defaults.provider
                   ? "The server's key only works with its own model provider and address. Add your own key for this one."
-                  : "Stored encrypted, and only ever sent to this provider."}
+                  : p.id === "kado"
+                    ? "Get a Managed Free key at kado.so. Stored encrypted, and only ever sent to this provider."
+                    : "Stored encrypted, and only ever sent to this provider."}
               </span>
             </div>
             {advanced || p.id === "openai" ? (
               <div className="field">
                 <label htmlFor={`url-${p.id}`}>{p.name} server address <span className="hint">(optional)</span></label>
                 <input id={`url-${p.id}`} className="input mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder={p.id === "openai" ? "http://localhost:11434/v1" : "https://…"} />
+                  placeholder={p.id === "openai" ? "http://localhost:11434/v1" : p.id === "kado" ? "https://api.kado.so/v1" : "https://…"} />
                 <span className="hint">{p.id === "openai" ? "For any OpenAI-compatible server: Ollama, OpenRouter, vLLM, LiteLLM. " : ""}Leave empty for the provider's own.</span>
               </div>
             ) : (
@@ -276,7 +278,7 @@ function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: S
       {s.custom_models && (
         <form className="lrow add-model" onSubmit={addModel} aria-label={`Add a model to ${p.name}`}>
           <label className="sr-only" htmlFor={`new-${p.id}`}>New {p.name} model id</label>
-          <input id={`new-${p.id}`} className="input mono" placeholder={p.id === "openai" ? "Another model id, e.g. llama3.1:8b" : "Another model id"}
+          <input id={`new-${p.id}`} className="input mono" placeholder={p.id === "openai" ? "Another model id, e.g. llama3.1:8b" : p.id === "kado" ? "Another model id, e.g. kado-overflow" : "Another model id"}
             value={modelId} onChange={(e) => setModelId(e.target.value)} />
           <button className="btn sm" type="submit" disabled={!modelId.trim()}>Add model</button>
           {add.error && <div className="banner" role="alert" style={{ flexBasis: "100%" }}>{add.error}</div>}

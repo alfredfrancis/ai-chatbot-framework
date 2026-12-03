@@ -1,9 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { lastAssistant, nav, openSteps, say, shot, signUp } from "./helpers";
 
-const root = new URL("../..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../..", import.meta.url));
 const py = process.env.PYTHON ?? `${root}.venv/bin/python`;
 const ACP_URL = "ws://127.0.0.1:8765/api/acp";
 

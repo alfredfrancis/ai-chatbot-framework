@@ -2,8 +2,8 @@
 
 A closer look at what AI Chatbot Framework does. The [README](../README.md) has the short version.
 
-- **Any model through LangChain** – Claude (default), OpenAI, any OpenAI-compatible server (Ollama,
-  OpenRouter, vLLM, LiteLLM) or any other LangChain chat provider.
+- **Any model through LangChain** – Claude (default), OpenAI, [Kado](https://kado.so/docs) (Managed Free),
+  any OpenAI-compatible server (Ollama, OpenRouter, vLLM, LiteLLM) or any other LangChain chat provider.
 - **Model settings like Cursor** – a key per provider, a model list with on/off switches and models of your own,
   a token window per model, and a default model and effort; each chat picks its model and effort in the message
   box. Operators set the allowed models, their effort levels and windows (`ACF_MODELS_FILE`, `ACF_CUSTOM_MODELS`).

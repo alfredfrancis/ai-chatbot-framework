@@ -20,12 +20,12 @@ import hashlib
 import logging
 from typing import Any
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
 
 from acf import bus, config, workspace
 from acf.agent.tools import BUILTIN_TOOLS, Tool, ToolContext, ToolResult
 from acf.db import Chat, Message, User, session_scope
-from acf.llm import LLMConfig, make_model, traced
+from acf.llm import LLMConfig, make_model, system_message, traced
 
 log = logging.getLogger("acf.review")
 MAX_STEPS = 8
@@ -219,7 +219,7 @@ async def _review(user: User, chat_id: int, users: int, system: str) -> None:
         cfg = LLMConfig.for_chat(user, chat_id)
         model = make_model(cfg).bind_tools([t.schema() for t in TOOLS.values()])
         ctx = ToolContext(user.id)
-        sys = SystemMessage(content=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}])
+        sys = system_message(cfg.provider, system)
         messages: list[BaseMessage] = [sys, *await loop.load_history(chat_id), HumanMessage(REVIEW_PROMPT)]
         for _ in range(MAX_STEPS):
             with traced(cfg, "review") as done:
