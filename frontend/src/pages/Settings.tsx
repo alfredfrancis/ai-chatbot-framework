@@ -68,6 +68,72 @@ function ExternalApps() {
   );
 }
 
+/** Change the account's password. The server signs out every other browser and device. */
+function Password() {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const toggle = () => {
+    setOpen(!open);
+    setCurrent(""); setNext(""); setRepeat(""); setError(""); setDone(false);
+  };
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    if (next !== repeat) return setError("The new passwords don't match");
+    setError("");
+    setSaving(true);
+    try {
+      await api.post("/auth/password", { current_password: current, new_password: next });
+      toggle();
+      setDone(true);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="lrow">
+      <div className="grow">
+        <div className="title">Password</div>
+        <div className="meta" role="status">{done ? "Password changed. Other devices are signed out." : "Changing it signs you out everywhere else."}</div>
+      </div>
+      <div className="side">
+        <button type="button" className={`btn sm${open ? " on" : ""}`} aria-expanded={open} onClick={toggle}>Change password</button>
+      </div>
+      {open && (
+        <form className="row-panel" onSubmit={save} aria-label="Change password">
+          <div className="field">
+            <label htmlFor="password-current">Current password</label>
+            <input id="password-current" className="input" type="password" required autoComplete="current-password"
+              value={current} onChange={(e) => setCurrent(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="password-new">New password</label>
+            <input id="password-new" className="input" type="password" required minLength={8} maxLength={200} autoComplete="new-password"
+              aria-describedby="password-new-hint" value={next} onChange={(e) => setNext(e.target.value)} />
+            <span className="hint" id="password-new-hint">At least 8 characters.</span>
+          </div>
+          <div className="field">
+            <label htmlFor="password-repeat">Repeat new password</label>
+            <input id="password-repeat" className="input" type="password" required minLength={8} maxLength={200} autoComplete="new-password"
+              value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+          </div>
+          {error && <div className="banner" role="alert">{error}</div>}
+          <div className="row-flex wrap">
+            <button className="btn sm" type="submit" disabled={saving}>Save new password</button>
+            <button type="button" className="btn ghost sm" onClick={toggle}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 const SECTIONS = [
   { id: "model-settings", label: "Models" }, { id: "providers", label: "Providers" },
   { id: "external-apps", label: "External apps" }, { id: "sandbox", label: "Computer" }, { id: "account", label: "Account" },
@@ -391,6 +457,7 @@ export default function SettingsPage() {
               </div>
               <button className="btn" onClick={signOut}>Sign out</button>
             </div>
+            <Password />
           </div>
           {version && <p className="hint" data-testid="app-version">AI Chatbot Framework {version}</p>}
         </section>

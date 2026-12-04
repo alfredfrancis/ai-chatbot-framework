@@ -38,6 +38,8 @@ from acf.auth import (
     current_user,
     delete_session,
     hash_password,
+    request_token,
+    set_password,
     verify_password,
 )
 from acf.db import AcpToken, Chat, Message, Project, Task, User, get_db, session_scope
@@ -162,6 +164,25 @@ def logout(request: Request, resp: Response, db: Session = Depends(get_db, scope
 @router.get("/auth/me")
 def me(user: User = Depends(current_user)) -> dict:
     return {"user": _user_dict(user)}
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(max_length=200)
+    new_password: str = Field(min_length=8, max_length=200)
+
+
+@router.post("/auth/password")
+def change_password(
+    body: PasswordChange,
+    request: Request,
+    db: Session = Depends(get_db, scope="function"),
+    user: User = Depends(current_user),
+) -> dict:
+    """Change the password; every other signed-in browser and device is signed out."""
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(400, "Your current password is wrong")
+    set_password(db, user, body.new_password, keep=request_token(request))
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ projects (see acf.projects)
