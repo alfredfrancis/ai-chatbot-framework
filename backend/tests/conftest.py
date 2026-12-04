@@ -110,6 +110,63 @@ async def user(client):
     return r.json()["user"]
 
 
+DOLLAR = 1_000_000  # in micro-dollars, the ledger's unit
+
+
+@pytest.fixture
+def org():
+    """set(default=…, cap=…, allow_user_keys=…, timezone=…) changes the company's budget settings (acf.budget)
+    for this test; the suite shares one database, so they are put back afterwards."""
+    from acf.budget import Policy
+    from acf.db import ORG_ID, Organization, session_scope
+
+    with session_scope() as db:
+        row = db.get(Organization, ORG_ID)
+        saved = dict(row.settings or {}), row.timezone
+
+    def set_(default: int | None = None, cap: int | None = None, allow_user_keys: bool = False, timezone: str = "UTC"):
+        from acf import usage
+
+        with session_scope() as db:
+            row = db.get(Organization, ORG_ID)
+            prev_tz = row.timezone
+            row.settings = {**saved[0], **Policy(default, cap, allow_user_keys).settings()}
+            row.timezone = timezone
+            if timezone != prev_tz:
+                usage.rebuild_spend_months(db)
+
+    yield set_
+    from acf import usage
+
+    with session_scope() as db:
+        row = db.get(Organization, ORG_ID)
+        prev_tz = row.timezone
+        row.settings, row.timezone = saved
+        if saved[1] != prev_tz:
+            usage.rebuild_spend_months(db)
+
+
+def spend(user_id: int, micros: int, at=None, billed: bool = True) -> None:
+    """A row in the spending ledger, as a model call writes it (`at` is naive UTC; default now)."""
+    from acf import usage
+    from acf.db import ORG_ID, UsageEvent, session_scope, utcnow
+
+    with session_scope() as db:
+        usage.record_event(
+            db,
+            UsageEvent(
+                org_id=ORG_ID,
+                user_id=user_id,
+                at=at or utcnow(),
+                source="chat",
+                provider="anthropic",
+                model="claude-opus-5-5",
+                cost_micros=micros,
+                billed=billed,
+            ),
+        )
+
+
 async def use_model(client, key: str, base_url: str | None = None, api_key: str | None = None):
     """Make `key` ("provider:model") the user's default model, with the provider's address and key if given."""
     provider, _, model = key.partition(":")

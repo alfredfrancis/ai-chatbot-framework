@@ -99,6 +99,46 @@ BUILTIN = [
 DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "gpt-4.1-mini", "kado": "kado"}
 
 
+@dataclass(frozen=True)
+class Price:
+    """What a model costs, in micro-dollars (millionths of a dollar) per million tokens."""
+
+    input: int
+    output: int
+    cache_read: int
+    cache_write: int
+    long: LongPrice | None = None  # the rates for a call with a long prompt, when they differ
+
+
+@dataclass(frozen=True)
+class LongPrice:
+    """The rates for a call whose prompt (input, cache read and cache write together) is over `above` tokens."""
+
+    above: int
+    rates: Price
+
+
+# Providers' list prices (input, output, cache read, cache write), so $4 per million tokens is 4_000_000.
+# Prices change: check these. An admin's price in the model_prices table replaces one here (acf.prices).
+PRICES = {
+    # Anthropic, from platform.claude.com/docs/en/about-claude/pricing as of 2026-11-03. Cache writes are the
+    # 5-minute TTL (1.25x input), the one ACF uses. Haiku 5.5 costs more for prompts over 100K tokens; its
+    # cache rates there keep the same multiples of input (0.1x read, 1.25x write).
+    "anthropic:claude-opus-5-5": Price(4_000_000, 20_000_000, 200_000, 5_000_000),
+    "anthropic:claude-sonnet-5-5": Price(2_000_000, 10_000_000, 100_000, 2_500_000),
+    "anthropic:claude-haiku-5-5": Price(
+        100_000, 500_000, 10_000, 125_000, long=LongPrice(100_000, Price(500_000, 2_500_000, 50_000, 625_000))
+    ),
+    "anthropic:claude-fable-5-2": Price(8_000_000, 40_000_000, 200_000, 10_000_000),
+    # OpenAI, from openai.com/api/pricing as of 2025-08 (the newest list known when this was written). OpenAI
+    # caches by itself and charges no premium to write the cache, so a cache write costs plain input.
+    "openai:gpt-5": Price(1_250_000, 10_000_000, 125_000, 1_250_000),
+    "openai:gpt-5-mini": Price(250_000, 2_000_000, 25_000, 250_000),
+    "openai:gpt-4.1-mini": Price(400_000, 1_600_000, 100_000, 400_000),
+    "kado:kado": Price(0, 0, 0, 0),
+}
+
+
 def split(key: str) -> tuple[str, str]:
     """ "provider:model" -> (provider, model); a key without a provider is a model of the server's provider."""
     provider, sep, model = key.partition(":")
@@ -193,15 +233,26 @@ def connections(user: Any) -> dict[str, dict[str, str]]:
     }
 
 
+def in_use(user: Any) -> dict[str, dict[str, str]]:
+    """The connections requests go out with: the stored ones, minus the user's own keys while the company has
+    turned them off (acf.budget). The keys stay stored."""
+    from acf import budget  # budget -> usage -> prices -> models
+
+    conns = connections(user)
+    if budget.user_keys_allowed():
+        return conns
+    return {p: {**c, "api_key": ""} for p, c in conns.items()}
+
+
 def uses_server_key(provider: str, base_url: str) -> bool:
     """The server's API key only ever goes to the server's own provider and address."""
     s = config.settings
     return provider == s.llm_provider and base_url.rstrip("/") in ("", s.llm_base_url.rstrip("/"))
 
 
-def usable(user: Any, provider: str) -> bool:
+def usable(user: Any, provider: str, conns: dict[str, dict[str, str]] | None = None) -> bool:
     """Whether a request to this provider would carry a key (the user's or the server's)."""
-    conn = connections(user).get(provider, {})
+    conn = (in_use(user) if conns is None else conns).get(provider, {})
     if conn.get("api_key"):
         return True
     return uses_server_key(provider, conn.get("base_url", "")) and bool(config.settings.llm_api_key)
@@ -232,10 +283,11 @@ def user_models(user: Any) -> list[dict[str, Any]]:
                 seen[key] = _guess(provider, model_id)
                 custom.append(key)
     default = user_default(user)
+    conns = in_use(user)
     out = []
     for key, m in seen.items():
         pref = p.get(key, {})
-        ready = usable(user, m.provider)
+        ready = usable(user, m.provider, conns)
         enabled = bool(pref["enabled"]) if "enabled" in pref else ready
         out.append(
             {

@@ -57,7 +57,7 @@ from langchain_core.messages import (
 )
 
 from acf import apps as personal_apps
-from acf import bus, config, logs, skills, telemetry, workspace
+from acf import budget, bus, config, logs, skills, telemetry, workspace
 from acf.agent import prompt, review, subagents, titles, transcripts, usage
 from acf.agent.tools import BUILTIN_TOOLS, Tool, ToolContext, ToolResult, call_tool, gather_calls
 from acf.db import Chat, Message, Project, User, session_scope, utcnow
@@ -210,6 +210,11 @@ def _note_item(fields: dict[str, Any]) -> dict[str, Any]:
     return {"kind": "note", "fields": fields}
 
 
+class _BudgetBlocked(Exception):
+    def __init__(self, status: budget.Status):
+        self.status = status
+
+
 class Run:
     def __init__(self, user: User, chat_id: int, run_id: str | None = None):
         self.user = user
@@ -219,8 +224,10 @@ class Run:
         self._nudged = asyncio.Event()
         self.task: asyncio.Task | None = None
         self.final_text = ""
+        self._answered = False  # True once at least one turn/answer completed; trailing refusals keep end_turn
         self.ok = True
-        # ACP stop reason: end_turn | cancelled | max_turn_requests; `error` is set when the run failed.
+        # ACP stop reason: end_turn | cancelled | max_turn_requests | refusal (the month's budget is spent);
+        # `error` is set when the run failed.
         self.stop_reason = "end_turn"
         self.error: str | None = None
         self.system: str | None = None  # the system prompt of the latest turn (reused by the review)
@@ -299,7 +306,7 @@ class Run:
                     "final_text": self.final_text,
                 }
             )
-        if self.stop_reason != "cancelled" and self.ok:
+        if self.stop_reason not in ("cancelled", "refusal") and self.ok:
             try:
                 review.maybe_start(self.user, self.chat_id, self.system)
                 titles.maybe_start(self.user, self.chat_id)
@@ -333,8 +340,9 @@ class Run:
         if keep_from is None or keep_from < 2:
             return history  # nothing worth summarising
         older = [_strip_thinking(m) if isinstance(m, AIMessage) else m for m in history[:keep_from]]
-        with traced(cfg, "compact") as done:
-            reply = done(await model.ainvoke([SystemMessage(system), *older, HumanMessage(SUMMARY_PROMPT)]))
+        messages = [SystemMessage(system), *older, HumanMessage(SUMMARY_PROMPT)]
+        async with traced(cfg, "compact", messages) as done:
+            reply = done(await model.ainvoke(messages))
         with session_scope() as db:
             ids = [
                 m.id
@@ -355,8 +363,17 @@ class Run:
         self.emit({"type": "notice", "text": "Summarised earlier messages to keep the conversation fast."})
         return await load_history(self.chat_id)
 
+    def _refuse(self, status: budget.Status) -> None:
+        """No model call: the month's budget is spent. The user's message stays, and a note says why.
+        Report refusal only when nothing in the run has answered yet."""
+        note = _save(self.chat_id, role="note", content=status.message(), raw={"budget": status.as_dict()})
+        self.emit({"type": "message", "message": note})
+        if not self._answered:
+            self.stop_reason, self.final_text = "refusal", status.message()
+
     async def _turn(self) -> None:
-        self.ok, self.error = True, None  # a later turn (e.g. from a steering message) supersedes an earlier failure
+        # A later turn (e.g. from a steering message) supersedes an earlier failure or refusal.
+        self.ok, self.error, self.stop_reason = True, None, "end_turn"
         history = await load_history(self.chat_id)
         await self._inject_user_messages(history)
         with session_scope() as db:
@@ -374,6 +391,10 @@ class Run:
             self.ok, self.final_text = False, str(e)
             self.error = self.final_text
             self.emit({"type": "error", "error": str(e)})
+            return
+        # New work starts only with budget left; a turn under way finishes (and what it costs counts).
+        if blocked := await asyncio.to_thread(budget.stops, cfg):
+            self._refuse(blocked)
             return
 
         # The whole turn is use: the sandbox is not stopped while the agent thinks between commands.
@@ -404,8 +425,14 @@ class Run:
                 log.warning("compaction failed: %s", e)
 
             for _ in range(config.settings.max_agent_steps):
+                if not await asyncio.to_thread(_still_active, self.user.id):
+                    self.stop_reason = "cancelled"  # deactivated: the stop signal may have come before this run
+                    return
                 try:
                     ai, stream_id = await self._think(model, cfg, system, history)
+                except _BudgetBlocked as b:
+                    self._refuse(b.status)
+                    return
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:  # noqa: BLE001
@@ -430,6 +457,7 @@ class Run:
                 if text:
                     self.final_text = text
                 if not calls:
+                    self._answered = True
                     if await self._inject_user_messages(history):
                         continue  # the user added something while the model was answering
                     return
@@ -447,6 +475,8 @@ class Run:
         while True:
             self._nudged.clear()
             await self._inject_user_messages(history)
+            if blocked := await asyncio.to_thread(budget.stops, cfg):
+                raise _BudgetBlocked(blocked)
             stream = _Stream()
             call = asyncio.ensure_future(self._stream(model, cfg, [system, *history], stream))
             nudge: asyncio.Future | None = None
@@ -477,9 +507,9 @@ class Run:
 
     async def _stream(self, model, cfg: LLMConfig, messages: list[BaseMessage], stream: _Stream) -> AIMessage:
         acc = None
-        with traced(cfg, "turn") as done:
+        async with traced(cfg, "turn", messages) as done:
             async for chunk in model.astream(messages):
-                acc = chunk if acc is None else acc + chunk
+                acc = done.add(chunk)
                 for kind, text in _deltas(chunk):
                     if kind == "text":
                         stream.text += text
@@ -613,6 +643,25 @@ def _on_stop(msg: dict[str, Any]) -> None:
         run.stop()
     for job in [j for j in JOBS.values() if j.chat_id == chat_id]:
         job.task.cancel()
+
+
+async def stop_user(user_id: int) -> None:
+    """Stop every run and background command of the user (a deactivated account), in every process."""
+    await bus.current().signal({"op": "stop_user", "user_id": user_id})
+
+
+def _on_stop_user(msg: dict[str, Any]) -> None:
+    for run in [r for r in RUNS.values() if r.user.id == msg["user_id"]]:
+        run.stop()
+    for job in [j for j in JOBS.values() if j.user.id == msg["user_id"]]:
+        job.task.cancel()
+    review.cancel(msg["user_id"])
+
+
+def _still_active(user_id: int) -> bool:
+    with session_scope() as db:
+        user = db.get(User, user_id)
+        return user is not None and user.disabled_at is None
 
 
 def _on_steer(msg: dict[str, Any]) -> None:
@@ -763,6 +812,7 @@ async def run_to_completion(user: User, chat_id: int, text: str) -> tuple[str, b
 
 
 bus.handle("stop", _on_stop)
+bus.handle("stop_user", _on_stop_user)
 bus.handle("steer", _on_steer)
 bus.handle("lost", _on_lost)
 bus.handle("chat", _on_chat)

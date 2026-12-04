@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { lastAssistant, nav, say, shot, signUp } from "./helpers";
+import { lastAssistant, nav, PORTS, say, shot, signUp } from "./helpers";
 
 test("switch to an OpenAI-compatible model server", async ({ page }) => {
   await signUp(page);
@@ -10,11 +10,11 @@ test("switch to an OpenAI-compatible model server", async ({ page }) => {
   await expect(openai).toContainText("No API key");
   await openai.getByRole("button", { name: "Add key" }).click();
   const key = openai.getByRole("form", { name: "OpenAI key" });
-  await key.getByLabel("OpenAI server address").fill("http://127.0.0.1:9100/v1");
+  await key.getByLabel("OpenAI server address").fill(`http://127.0.0.1:${PORTS.llm}/v1`);
   await key.getByLabel("OpenAI API key").fill("sk-local");
   await key.getByRole("button", { name: "Save OpenAI key" }).click();
   await expect(openai.getByRole("status")).toHaveText("Saved");
-  await expect(openai).toContainText("Your key is saved · http://127.0.0.1:9100/v1");
+  await expect(openai).toContainText(`Your key is saved · http://127.0.0.1:${PORTS.llm}/v1`);
   await expect(openai).not.toContainText("No API key");
   await openai.getByRole("button", { name: "Change key" }).click();
   await expect(key.getByLabel("OpenAI API key")).toHaveAttribute("placeholder", "•••••••• (saved)");
@@ -44,7 +44,7 @@ test("configure and chat with Kado Managed Free", async ({ page }) => {
   await expect(key).toContainText("kado.so");
   await key.getByLabel("Kado API key").fill("kado_live_e2e_test");
   await key.getByRole("button", { name: "Use a custom server address" }).click();
-  await key.getByLabel(/Kado server address/).fill("http://127.0.0.1:9100/v1");
+  await key.getByLabel(/Kado server address/).fill(`http://127.0.0.1:${PORTS.llm}/v1`);
   await key.getByRole("button", { name: "Save Kado key" }).click();
   await expect(kado.getByRole("status")).toHaveText("Saved");
   await expect(kado).toContainText("Your key is saved");

@@ -14,7 +14,7 @@ import logging
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from acf import config, workspace
+from acf import budget, config, workspace
 from acf.db import Chat, Message, User, session_scope
 from acf.llm import LLMConfig, make_model, traced
 from acf.llm import text_of as _text_of
@@ -77,12 +77,14 @@ async def _name(user: User, chat_id: int, first: str, reply: str) -> None:
 
     try:
         cfg = LLMConfig.for_chat(user, chat_id)
+        if await asyncio.to_thread(budget.stops, cfg):
+            return  # a nicety, not worth spending past the budget on: the first message stays the name
         model = make_model(cfg)
         messages = [
             SystemMessage("You name chats."),
             HumanMessage(f"{PROMPT}\n\nUser:\n{first[:EXCERPT]}\n\nAssistant:\n{reply[:EXCERPT]}"),
         ]
-        with traced(cfg, "title") as done:
+        async with traced(cfg, "title", messages) as done:
             title = clean(_text_of(done(await model.ainvoke(messages))))
     except asyncio.CancelledError:
         raise

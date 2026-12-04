@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { lastAssistant, nav, openSteps, say, shot, signUp } from "./helpers";
+import { lastAssistant, nav, openSteps, PORTS, say, shot, signUp } from "./helpers";
 
 const echoServer = readFileSync(new URL("../../backend/tests/fakes/echo_mcp.py", import.meta.url));
 
@@ -62,13 +62,13 @@ test("add a local MCP server with the form and use its tools", async ({ page }) 
 test("edit, turn off, rename and delete a connection", async ({ page }) => {
   await signUp(page);
   await openConnections(page);
-  await addRemote(page, "notes", "http://127.0.0.1:9200/mcp");
+  await addRemote(page, "notes", `http://127.0.0.1:${PORTS.oauth}/mcp`);
   await expect(page.getByTestId("server-notes")).toContainText("Needs sign-in");
 
   await page.getByRole("button", { name: "More actions for notes" }).click();
   await page.getByRole("menuitem", { name: "Edit" }).click();
   const form = page.getByRole("form", { name: "Edit notes" });
-  await expect(form.getByLabel("URL")).toHaveValue("http://127.0.0.1:9200/mcp");
+  await expect(form.getByLabel("URL")).toHaveValue(`http://127.0.0.1:${PORTS.oauth}/mcp`);
   await form.getByLabel("Name").fill("journal");
   await form.getByLabel("Headers").fill("X-Api-Key: secret");
   await page.emulateMedia({ colorScheme: "light" });
@@ -82,7 +82,7 @@ test("edit, turn off, rename and delete a connection", async ({ page }) => {
   await expect(page.getByTestId("server-journal")).toContainText("Off");
   await page.getByRole("button", { name: "Edit as JSON" }).click();
   expect(JSON.parse(await page.getByLabel("Configuration (JSON)").inputValue()).mcpServers).toEqual({
-    journal: { url: "http://127.0.0.1:9200/mcp", headers: { "X-Api-Key": "secret" }, enabled: false },
+    journal: { url: `http://127.0.0.1:${PORTS.oauth}/mcp`, headers: { "X-Api-Key": "secret" }, enabled: false },
   });
   await page.getByRole("button", { name: "Back to connections" }).click();
 
@@ -130,7 +130,7 @@ test("JSON view: invalid configuration is rejected with a clear message", async 
 test("sign in to a remote MCP server with OAuth in a popup", async ({ page }) => {
   await signUp(page);
   await openConnections(page);
-  await addRemote(page, "notes", "http://127.0.0.1:9200/mcp");
+  await addRemote(page, "notes", `http://127.0.0.1:${PORTS.oauth}/mcp`);
   const row = page.getByTestId("server-notes");
   await expect(row.getByRole("button", { name: "Sign in" })).toBeVisible();
   await shot(page, "08-connections-sign-in");
@@ -178,5 +178,5 @@ test("add a popular app in one click and sign in", async ({ page }) => {
 
   await page.getByRole("button", { name: "Edit as JSON" }).click();
   const json = JSON.parse(await page.getByLabel("Configuration (JSON)").inputValue());
-  expect(json.mcpServers.notes).toEqual({ url: "http://127.0.0.1:9200/mcp" });
+  expect(json.mcpServers.notes).toEqual({ url: `http://127.0.0.1:${PORTS.oauth}/mcp` });
 });

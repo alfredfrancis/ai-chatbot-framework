@@ -150,12 +150,12 @@ seccompProfile:
 
 {{/* Settings the chart sets itself, so neither `env` nor `extraEnv` can change them. */}}
 {{- define "acf.managedEnv" -}}
-{{- list "ACF_SANDBOX" "ACF_K8S_NAMESPACE" "ACF_K8S_DATA_CLAIM" "ACF_DATA_DIR" "ACF_MIGRATE_ON_START" "ACF_PUBLIC_URL" "ACF_COOKIE_SECURE" "ACF_SANDBOX_IMAGE" "ACF_SANDBOX_RUNTIME" "ACF_SANDBOX_MEMORY" "ACF_SANDBOX_CPUS" "ACF_SANDBOX_IDLE_MINUTES" "ACF_SHUTDOWN_GRACE" "ACF_LOG_FORMAT" "ACF_LLM_PROVIDER" "ACF_LLM_MODEL" "ACF_LLM_BASE_URL" "ACF_SECRET_KEY" "ACF_LLM_API_KEY" "ACF_DB_URL" "ACF_REDIS_URL" "HOME" | toYaml -}}
+{{- list "ACF_SANDBOX" "ACF_K8S_NAMESPACE" "ACF_K8S_DATA_CLAIM" "ACF_DATA_DIR" "ACF_MIGRATE_ON_START" "ACF_PUBLIC_URL" "ACF_COOKIE_SECURE" "ACF_SANDBOX_IMAGE" "ACF_SANDBOX_RUNTIME" "ACF_SANDBOX_MEMORY" "ACF_SANDBOX_CPUS" "ACF_SANDBOX_IDLE_MINUTES" "ACF_SHUTDOWN_GRACE" "ACF_LOG_FORMAT" "ACF_LLM_PROVIDER" "ACF_LLM_MODEL" "ACF_LLM_BASE_URL" "ACF_SECRET_KEY" "ACF_LLM_API_KEY" "ACF_DB_URL" "ACF_REDIS_URL" "FORWARDED_ALLOW_IPS" "HOME" | toYaml -}}
 {{- end -}}
 
 {{/* Secret settings the app reads: only `extraEnv`, as a secretKeyRef, may set them. */}}
 {{- define "acf.secretSettings" -}}
-{{- list "ACF_ADMIN_PASSWORD" "ANTHROPIC_API_KEY" "OPENAI_API_KEY" | toYaml -}}
+{{- list "ACF_ADMIN_PASSWORD" "ACF_SMTP_PASSWORD" "ANTHROPIC_API_KEY" "OPENAI_API_KEY" | toYaml -}}
 {{- end -}}
 
 {{/* Every check that must hold before anything is installed. */}}
@@ -218,6 +218,8 @@ password in a URL from being guessed offline. */ -}}
 {{- range $name, $_ := $v.env -}}
 {{- if not (regexMatch $envName $name) -}}
 {{- fail (printf "env: %q isn't a variable name (letters, digits and _, not starting with a digit)" $name) -}}
+{{- else if eq $name "FORWARDED_ALLOW_IPS" -}}
+{{- fail "env: set trustedProxies instead of FORWARDED_ALLOW_IPS" -}}
 {{- else if has $name $managed -}}
 {{- fail (printf "env: the chart sets %s itself (see values.yaml)" $name) -}}
 {{- else if has $name $secrets -}}
@@ -225,7 +227,9 @@ password in a URL from being guessed offline. */ -}}
 {{- end -}}
 {{- end -}}
 {{- range $v.extraEnv -}}
-{{- if has .name $managed -}}
+{{- if eq .name "FORWARDED_ALLOW_IPS" -}}
+{{- fail "extraEnv: set trustedProxies instead of FORWARDED_ALLOW_IPS" -}}
+{{- else if has .name $managed -}}
 {{- fail (printf "extraEnv: the chart sets %s itself (see values.yaml)" .name) -}}
 {{- else if and (has .name $secrets) (not (dig "valueFrom" "secretKeyRef" "" .)) -}}
 {{- fail (printf "extraEnv: %s is a secret: give it as valueFrom.secretKeyRef" .name) -}}

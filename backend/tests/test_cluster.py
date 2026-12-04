@@ -22,9 +22,9 @@ import pytest
 from websockets.asyncio.client import connect
 
 from acf import workspace
-from acf.db import Chat, Message, Task, session_scope, utcnow
+from acf.db import Chat, Message, Task, User, session_scope, utcnow
 from tests.acp_client import Acp, joined
-from tests.conftest import free_port
+from tests.conftest import DOLLAR, free_port, spend
 
 BACKEND = Path(__file__).parents[1]
 TTL = 1.5  # seconds before a dead process's chats are free
@@ -245,6 +245,25 @@ async def test_a_due_task_runs_once_across_processes(cluster, account):
         assert db.get(Task, task_id).last_status == "ok"
     assert len(chats) == 1
     assert stored(chats[0].id) == ["Echo: hello from the schedule"]
+
+
+async def test_every_process_sees_the_same_budget_block(cluster, account, org):
+    """The budget check reads the shared ledger: spend recorded anywhere blocks the user on every process, and a
+    raised budget lets them through on every process, at once."""
+    a, b = cluster
+    cookie, user_id = account
+    org(default=DOLLAR)
+    spend(user_id, DOLLAR)
+    async with acp_to(a, cookie) as on_a, acp_to(b, cookie) as on_b:
+        sid = (await on_a.request("session/new", {"cwd": "/", "mcpServers": []}))["sessionId"]
+        for conn in (on_a, on_b):
+            assert (await conn.request("session/prompt", text_prompt(sid, "hello")))["stopReason"] == "refusal"
+        with session_scope() as db:
+            db.get(User, user_id).budget_micros = 2 * DOLLAR
+        for conn in (on_b, on_a):
+            assert (await conn.request("session/prompt", text_prompt(sid, "hello")))["stopReason"] == "end_turn"
+    assert stored(int(sid)) == ["Echo: hello", "Echo: hello"]
+    assert len(stored(int(sid), "note")) == 2
 
 
 async def test_scaling_in_lets_running_agents_finish(cluster, account, spare):

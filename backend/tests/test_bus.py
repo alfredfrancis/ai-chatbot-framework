@@ -346,3 +346,44 @@ async def test_a_sighting_counts_from_the_first_until_forgotten(kind, request):
         assert 0.25 <= await b.seen_for("free:task:1", ttl=60) < 1
         await b.forget(["free:task:1", "free:task:2"])
         assert await a.seen_for("free:task:1", ttl=60) < 0.1
+
+
+@pytest.mark.parametrize("kind", ["local", "redis"])
+async def test_hits_count_in_a_window_every_process_shares(kind, request):
+    """Rate limits: what one process counts, the others see; the count starts again once its window is over."""
+    async with contextlib.AsyncExitStack() as stack:
+        if kind == "local":
+            a = b = bus.LocalBus()
+        else:
+            a, b = await stack.enter_async_context(two_buses(request.getfixturevalue("redis_url")))
+        assert await a.hits("tries:x", window=0.5) == 1
+        assert await b.hits("tries:x", window=0.5) == 2
+        assert await b.hits("tries:x", window=0.5, add=0) == 2  # reading doesn't count
+        assert await a.hits("tries:y", window=0.5, add=0) == 0
+        await asyncio.sleep(0.7)
+        assert await b.hits("tries:x", window=0.5, add=0) == 0
+        assert await a.hits("tries:x", window=0.5) == 1
+
+
+async def test_hits_stay_fast_with_many_keys():
+    """Every client address that tries counts under its own name. A process that has seen many of them answers each
+    hit at once (the event loop doesn't stall), and keeps a bounded number of them."""
+    import time
+
+    b = bus.LocalBus()
+    n, start = 0, time.perf_counter()
+    while n < 3 * bus.HITS_MAX and time.perf_counter() - start < 3:
+        await b.hits(f"invite-failures:10.0.{n}", window=600)
+        n += 1
+    assert n == 3 * bus.HITS_MAX, f"{n} hits in 3 s: each hit costs more as names pile up"
+    assert len(b._hits) <= bus.HITS_MAX
+    # The oldest names make room; the newest still count.
+    assert await b.hits(f"invite-failures:10.0.{n - 1}", window=600, add=0) == 1
+    assert await b.hits("invite-failures:10.0.0", window=600, add=0) == 0
+
+
+async def test_reading_hits_keeps_nothing():
+    b = bus.LocalBus()
+    for i in range(100):
+        assert await b.hits(f"never-hit:{i}", window=600, add=0) == 0
+    assert b._hits == {}

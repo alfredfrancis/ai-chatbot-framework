@@ -140,10 +140,17 @@ otel: {}
   # OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability:4318
   # OTEL_SERVICE_NAME: acf
 
+# Addresses whose X-Forwarded-For and X-Forwarded-Proto headers the app believes (uvicorn's FORWARDED_ALLOW_IPS):
+# the ingress controller's. "*" is only right when the ingress replaces X-Forwarded-For (Caddy, ingress-nginx's
+# default) and only the ingress reaches the app's pods. AWS ALB and GCE append to X-Forwarded-For instead, so set
+# this to the ingress / load-balancer CIDR or strip incoming headers there. Without it, every request seems to
+# come from the ingress, and per-address rate limits (invite and sign-up links) count everyone together.
+trustedProxies: "*"
+
 # More ACF_* settings, as plain values (see the README's Configuration table), e.g. ACF_ALLOW_SIGNUP: "false".
 # Names have only letters, digits and _. Refused here: the settings the chart sets itself (acf.managedEnv in
 # templates/_helpers.tpl: ACF_SANDBOX, ACF_SECRET_KEY, ACF_DB_URL, ...), and the secret settings
-# ACF_ADMIN_PASSWORD, ANTHROPIC_API_KEY and OPENAI_API_KEY, which go in extraEnv.
+# ACF_ADMIN_PASSWORD, ACF_SMTP_PASSWORD, ANTHROPIC_API_KEY and OPENAI_API_KEY, which go in extraEnv.
 env: {}
 
 # More environment variables, as Kubernetes EnvVar objects: for a secret, use valueFrom.secretKeyRef, e.g.

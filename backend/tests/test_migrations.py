@@ -86,8 +86,11 @@ def test_a_database_from_before_migrations_is_adopted_and_upgraded(tmp_path):
         assert conn.execute(sa.text("SELECT title, parent_id FROM chats")).all() == [("Old chat", None)]
         assert conn.execute(sa.text("SELECT content FROM messages")).all() == [("hello",)]
         assert conn.execute(sa.text("SELECT model FROM tasks")).all() == [("",)]  # the user's default model
-        assert conn.execute(sa.text("SELECT admin_password_hash FROM users")).all() == [(None,)]
-        assert MigrationContext.configure(conn).get_current_revision() == "0007"
+        assert conn.execute(sa.text("SELECT org_id, role, disabled_at, admin_password_hash FROM users")).all() == [
+            (1, "member", None, None)
+        ]
+        assert {"usage_events", "model_prices"} <= set(sa.inspect(conn).get_table_names())
+        assert MigrationContext.configure(conn).get_current_revision() == _head()
     db.migrate(engine)  # running again changes nothing
     engine.dispose()
 
@@ -126,6 +129,111 @@ def test_a_users_key_and_address_move_to_their_provider(tmp_path):
         command.downgrade(cfg, "0004")
         back = conn.execute(sa.text("SELECT llm_base_url, llm_api_key FROM users WHERE id = 1")).one()
         assert back[0] == "http://ollama:11434/v1" and secrets_box.decrypt(back[1]) == "sk-old"
+    engine.dispose()
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
+def test_0008_adds_the_organization_and_roles_and_keeps_every_row(dialect, tmp_path, request):
+    """Expand only: existing accounts join the one organization as members; with foreign keys on, nothing that
+    references a user is lost (SQLite must not copy the users table); the previous release's inserts still work."""
+    if dialect == "sqlite":
+        engine = sa.create_engine(f"sqlite:///{tmp_path / 'roles.db'}")
+        sa.event.listen(engine, "connect", lambda c, _: c.execute("PRAGMA foreign_keys=ON"))
+    else:
+        engine = sa.create_engine(request.getfixturevalue("empty_postgres"))
+    cfg = _config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0007")
+        insert_user = sa.text(
+            "INSERT INTO users (email, name, password_hash, created_at, llm_provider, llm_model, llm_effort, "
+            "llm_connections, llm_models, mcp_config) VALUES (:e, '', 'x', '2026-01-01', '', '', '', '{}', '{}', '')"
+        )
+        conn.execute(insert_user, {"e": "old@b.c"})
+        uid = conn.execute(sa.text("SELECT id FROM users")).scalar_one()
+        conn.execute(
+            sa.text(
+                "INSERT INTO chats (user_id, title, created_at, updated_at, model, effort) "
+                "VALUES (:u, 'kept', '2026-01-01', '2026-01-01', '', '')"
+            ),
+            {"u": uid},
+        )
+        command.upgrade(cfg, "0008")
+        assert conn.execute(sa.text("SELECT id, name, timezone FROM organizations")).all() == [(1, "", "UTC")]
+        users = conn.execute(sa.text("SELECT org_id, role, disabled_at, must_change_password FROM users")).all()
+        assert [tuple(u) for u in users] == [(1, "member", None, False)]
+        assert conn.execute(sa.text("SELECT title FROM chats")).all() == [("kept",)]
+        conn.execute(insert_user, {"e": "previous-release@b.c"})  # an insert naming none of the new columns
+        role = conn.execute(sa.text("SELECT role FROM users WHERE email = 'previous-release@b.c'")).scalar()
+        assert role == "member"
+        command.downgrade(cfg, "0007")
+        assert conn.execute(sa.text("SELECT title FROM chats")).all() == [("kept",)]
+    engine.dispose()
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
+def test_0010_adds_invites_and_keeps_every_row(dialect, tmp_path, request):
+    """Expand only: a new table, whose token hash is unique, and nothing else changes."""
+    if dialect == "sqlite":
+        engine = sa.create_engine(f"sqlite:///{tmp_path / 'invites.db'}")
+        sa.event.listen(engine, "connect", lambda c, _: c.execute("PRAGMA foreign_keys=ON"))
+    else:
+        engine = sa.create_engine(request.getfixturevalue("empty_postgres"))
+    cfg = _config()
+    insert_invite = sa.text(
+        "INSERT INTO invites (token_hash, email, role, created_at, expires_at) "
+        "VALUES (:h, 'new@b.c', 'member', '2026-01-01', '2026-01-08')"
+    )
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0009")
+        conn.execute(
+            sa.text(
+                "INSERT INTO users (email, name, password_hash, created_at, llm_provider, llm_model, llm_effort, "
+                "llm_connections, llm_models, mcp_config) VALUES ('old@b.c', '', 'x', '2026-01-01', '', '', '', "
+                "'{}', '{}', '')"
+            )
+        )
+        command.upgrade(cfg, "0010")
+        assert conn.execute(sa.text("SELECT email, role FROM users")).all() == [("old@b.c", "member")]
+        conn.execute(insert_invite, {"h": "a" * 64})
+        assert conn.execute(sa.text("SELECT org_id, accepted_at, revoked_at FROM invites")).all() == [(1, None, None)]
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        conn.execute(insert_invite, {"h": "a" * 64})
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.downgrade(cfg, "0009")
+        assert "invites" not in sa.inspect(conn).get_table_names()
+        assert conn.execute(sa.text("SELECT email FROM users")).all() == [("old@b.c",)]
+    engine.dispose()
+
+
+def test_0013_backfills_current_month_spend_months(tmp_path):
+    """0013 creates spend_months and backfills the current month's billed usage_events."""
+    from datetime import UTC, datetime
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'spend.db'}")
+    cfg = _config()
+    now = datetime.now(UTC).replace(tzinfo=None)
+    month_key = f"{now.year:04d}-{now.month:02d}"
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0012")
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_events (org_id, user_id, at, source, provider, model, input_tokens, "
+                "output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, estimated, billed, unpriced) "
+                "VALUES "
+                "(1, 10, :now, 'chat', 'anthropic', 'm', 1, 1, 0, 0, 1200, 0, 1, 0), "
+                "(1, 10, :now, 'chat', 'anthropic', 'm', 1, 1, 0, 0, 300, 0, 1, 0), "
+                "(1, 10, :now, 'chat', 'anthropic', 'm', 1, 1, 0, 0, 9999, 0, 0, 0), "
+                "(1, 10, '2020-01-01 00:00:00', 'chat', 'anthropic', 'm', 1, 1, 0, 0, 5000, 0, 1, 0)"
+            ),
+            {"now": now},
+        )
+        command.upgrade(cfg, "0013")
+        rows = conn.execute(sa.text("SELECT user_id, month, org_id, cost_micros FROM spend_months")).all()
+        assert [tuple(r) for r in rows] == [(10, month_key, 1, 1500)]
     engine.dispose()
 
 

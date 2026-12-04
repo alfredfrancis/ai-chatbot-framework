@@ -124,10 +124,22 @@ async def test_admin_account_from_env(client, env):
 
     r = await client.post("/api/auth/login", json={"email": email, "password": "first password"})
     assert r.status_code == 200
-    assert r.json()["user"] == {"id": user_id, "email": email, "name": "Boss"}
+    assert r.json()["user"] == {
+        "id": user_id,
+        "email": email,
+        "name": "Boss",
+        "role": "owner",
+        "must_change_password": False,
+    }
 
     # Signup is closed now that the main account exists.
-    assert (await client.get("/api/auth/config")).json() == {"signup_allowed": False, "has_users": True}
+    assert (await client.get("/api/auth/config")).json() == {
+        "signup_allowed": False,
+        "has_users": True,
+        "signup": "closed",
+        "allowed_domains": [],
+        "sso": {"enabled": False, "name": "SSO", "only": False},
+    }
     r = await client.post("/api/auth/signup", json={"email": "x@example.com", "password": "password123"})
     assert r.status_code == 403
 

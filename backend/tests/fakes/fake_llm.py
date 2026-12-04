@@ -15,6 +15,8 @@ Rules (applied to the latest user text):
   summarise the conversation… -> compaction summary
   tool: <name> <json args>    -> calls any tool by name (one per line = several calls at once)
   slow: <seconds> <text>      -> waits, then "Echo: <text>" (a model that is still thinking)
+  cached: <read> <write> <text> -> "Echo: <text>", reporting <read> tokens read from the prompt cache and <write>
+                                 written to it (OpenAI too, which then reports usage)
   typing: <text>              -> "Echo: <text>", streamed one word every 0.3 s
   think: <text>               -> thinks "Considering: <text>", then "Echo: <text>"
   [background job …          -> "Background done: <the note>" (a background command finished)
@@ -29,7 +31,7 @@ Rules (applied to the latest user text):
 A request for the model "missing-model" gets a 404, as a provider answers for an unknown model.
   anything else               -> "Echo: <text>"
 After a tool result it replies "Result: <tool output>".
-The Anthropic API reports input_tokens = request body size / 4 (OpenAI reports no usage).
+The Anthropic API reports input_tokens = request body size / 4 (OpenAI reports no usage, except for `cached:`).
 Both APIs stream (SSE) when the request asks for it; text is sent word by word.
 
 Run standalone: python -m tests.fakes.fake_llm --port 9100
@@ -111,6 +113,9 @@ def decide(
     if low.startswith("think:"):
         rest = text[6:].strip()
         return {"text": f"Echo: {rest}", "thinking": f"Considering: {rest}"}
+    if low.startswith("cached:"):
+        read, write, rest = (text[7:].strip().split(" ", 2) + ["", ""])[:3]
+        return {"text": f"Echo: {rest}", "cache": (int(read), int(write))}
     if low.startswith("slow:"):
         secs, _, rest = text[5:].strip().partition(" ")
         return {"text": f"Echo: {rest}", "delay": float(secs)}
@@ -193,6 +198,9 @@ async def messages(request: Request):
         "stop_sequence": None,
         "usage": {"input_tokens": input_tokens(body), "output_tokens": 10},
     }
+    if d.get("cache"):
+        read, write = d["cache"]
+        message["usage"].update(cache_read_input_tokens=read, cache_creation_input_tokens=write)
     if not body.get("stream"):
         return message
     return _sse(_anthropic_stream(message, d.get("word_delay", 0)))
@@ -278,16 +286,26 @@ async def chat_completions(request: Request):
             for name, args in d["calls"]
         ]
     finish = "tool_calls" if d.get("calls") else "stop"
+    usage = None
+    if d.get("cache"):  # OpenAI counts cached tokens inside prompt_tokens; cache_write_tokens is OpenRouter's
+        read, write = d["cache"]
+        details = {"cached_tokens": read, "cache_write_tokens": write}
+        usage = {"prompt_tokens": input_tokens(body) + read + write, "completion_tokens": 10}
+        usage.update(total_tokens=usage["prompt_tokens"] + 10, prompt_tokens_details=details)
     if body.get("stream"):
-        return _sse(_openai_stream(message, finish, d.get("word_delay", 0)))
-    return {
+        wants = (body.get("stream_options") or {}).get("include_usage")
+        return _sse(_openai_stream(message, finish, d.get("word_delay", 0), usage if wants else None))
+    reply = {
         "id": "chatcmpl-x",
         "object": "chat.completion",
         "choices": [{"index": 0, "message": message, "finish_reason": finish}],
     }
+    return {**reply, "usage": usage} if usage else reply
 
 
-async def _openai_stream(message: dict, finish: str, word_delay: float) -> AsyncIterator[str]:
+async def _openai_stream(
+    message: dict, finish: str, word_delay: float, usage: dict | None = None
+) -> AsyncIterator[str]:
     def chunk(delta: dict, reason: str | None = None) -> str:
         data = {
             "id": "chatcmpl-x",
@@ -304,6 +322,9 @@ async def _openai_stream(message: dict, finish: str, word_delay: float) -> Async
     for i, call in enumerate(message.get("tool_calls", [])):
         yield chunk({"tool_calls": [{"index": i, **call}]})
     yield chunk({}, finish)
+    if usage:
+        data = {"id": "chatcmpl-x", "object": "chat.completion.chunk", "model": "fake", "choices": [], "usage": usage}
+        yield f"data: {json.dumps(data)}\n\n"
     yield "data: [DONE]\n\n"
 
 

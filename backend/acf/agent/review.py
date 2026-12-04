@@ -22,7 +22,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
 
-from acf import bus, config, workspace
+from acf import budget, bus, config, workspace
 from acf.agent.tools import BUILTIN_TOOLS, Tool, ToolContext, ToolResult
 from acf.db import Chat, Message, User, session_scope
 from acf.llm import LLMConfig, make_model, system_message, traced
@@ -203,6 +203,13 @@ async def _review_once(user: User, chat_id: int, users: int, system: str) -> Non
         await bus.current().unlock(lock)
 
 
+def cancel(user_id: int) -> None:
+    """Stop the user's running review in this process (a deactivated or deleted account)."""
+    task = _active.get(user_id)
+    if task:
+        task.cancel()
+
+
 async def wait(user_id: int) -> None:
     """Wait for the user's running review, if any (tests)."""
     task = _active.get(user_id)
@@ -217,12 +224,14 @@ async def _review(user: User, chat_id: int, users: int, system: str) -> None:
     before = _hashes(before_files)
     try:
         cfg = LLMConfig.for_chat(user, chat_id)
+        if await asyncio.to_thread(budget.stops, cfg):
+            return  # housekeeping isn't worth spending past the budget on; it runs again after the next turn
         model = make_model(cfg).bind_tools([t.schema() for t in TOOLS.values()])
         ctx = ToolContext(user.id)
         sys = system_message(cfg.provider, system)
         messages: list[BaseMessage] = [sys, *await loop.load_history(chat_id), HumanMessage(REVIEW_PROMPT)]
         for _ in range(MAX_STEPS):
-            with traced(cfg, "review") as done:
+            async with traced(cfg, "review", messages) as done:
                 ai = done(await model.ainvoke(messages))
             messages.append(ai)
             if not ai.tool_calls:

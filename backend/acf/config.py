@@ -56,6 +56,16 @@ class Settings:
             else not _env("ADMIN_EMAIL").strip()
         )
     )
+    # Email for invite links (optional; without it admins copy the link). Unset host: no email.
+    smtp_host: str = field(default_factory=lambda: _env("SMTP_HOST").strip())
+    # "starttls" (default), "ssl" (TLS from the start, usually port 465) or "none" (a relay on a trusted network).
+    smtp_tls: str = field(default_factory=lambda: _env("SMTP_TLS", "starttls").strip().lower())
+    smtp_port: int = field(
+        default_factory=lambda: int(_env("SMTP_PORT").strip() or (465 if _env("SMTP_TLS").lower() == "ssl" else 587))
+    )
+    smtp_user: str = field(default_factory=lambda: _env("SMTP_USER").strip())
+    smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD"))  # from the environment only
+    smtp_from: str = field(default_factory=lambda: _env("SMTP_FROM").strip())
     # Encrypts secrets stored in the database (see acf/secrets_box.py). Any long random string.
     secret_key: str = field(default_factory=lambda: _env("SECRET_KEY"))
     # "text" (default) or "json": one JSON object per line, with request_id, user_id, chat_id and run_id.
@@ -73,6 +83,9 @@ class Settings:
     llm_providers: str = field(default_factory=lambda: _env("LLM_PROVIDERS").strip() or DEFAULT_PROVIDERS)
     # The models users can pick (JSON list; see acf/models.py). Unset: a built-in list.
     models_file: str = field(default_factory=lambda: _env("MODELS_FILE").strip())
+    # Ask OpenAI-compatible servers for token counts at the end of a stream (stream_options); false for a
+    # server that rejects it. Without counts the spending ledger estimates them.
+    llm_stream_usage: bool = field(default_factory=lambda: _env("LLM_STREAM_USAGE", "true").strip().lower() != "false")
     # Users may add models of their own to their list; false limits everyone to the models above.
     custom_models: bool = field(default_factory=lambda: _env("CUSTOM_MODELS", "true").strip().lower() != "false")
     # The model's context window in tokens, for the chat's context meter (0 = the model's own, from
@@ -148,6 +161,10 @@ class Settings:
             raise ValueError("ACF_SANDBOX_BRIDGE must be at most 15 characters (a Linux interface name)")
         if self.sandbox_idle_minutes < 0:
             raise ValueError("ACF_SANDBOX_IDLE_MINUTES must be 0 (never stop sandboxes) or more")
+        if self.smtp_tls not in ("starttls", "ssl", "none"):
+            raise ValueError("ACF_SMTP_TLS must be starttls, ssl or none")
+        if self.smtp_host and "@" not in self.smtp_from:
+            raise ValueError("Set ACF_SMTP_FROM to the address invite emails come from")
         if self.secret_key and len(self.secret_key) < 32:
             raise ValueError("ACF_SECRET_KEY must be at least 32 characters (e.g. `openssl rand -base64 48`)")
         self.data_dir.mkdir(parents=True, exist_ok=True)

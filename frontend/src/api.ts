@@ -1,4 +1,87 @@
-export type User = { id: number; email: string; name: string };
+export type Role = "member" | "admin" | "owner";
+export type User = { id: number; email: string; name: string; role: Role; must_change_password: boolean };
+/** Roles from lowest to highest: each may do what the ones before it can. */
+export const ROLES: Role[] = ["member", "admin", "owner"];
+export const atLeast = (role: Role, min: Role) => ROLES.indexOf(role) >= ROLES.indexOf(min);
+/** An account as admins see it: metadata only, never chats or files. */
+export type Person = {
+  id: number; email: string; name: string; role: Role; status: "active" | "deactivated";
+  created_at: string; last_active_at: string | null; must_change_password: boolean;
+  /** Their own monthly budget in micro-dollars; null = the company's default. */
+  budget_micros: number | null;
+  /** In the People list: what they spent this month, and may spend (null while budgets are off). */
+  spent_micros?: number; allowance_micros?: number | null;
+};
+/** Where the signed-in user stands against their monthly budget (GET /budget/me); amounts in micro-dollars. */
+export type Budget = {
+  state: "off" | "ok" | "warn" | "blocked";
+  spent_micros: number; allowance_micros: number | null; percent: number; company_capped: boolean;
+  month: string | null; resets_on: string | null; message: string;
+};
+/** The company's budget settings (GET /admin/budgets); amounts in micro-dollars. */
+export type BudgetSettings = {
+  default_budget_micros: number | null; company_cap_micros: number | null; allow_user_keys: boolean;
+  auto_approve_micros: number | null;
+  company_spent_micros: number; timezone: string; month: string; resets_on: string; max_micros: number;
+};
+export type BudgetRequest = {
+  id: number; user_id: number; user_name: string; user_email: string; user_role: Role;
+  month: string; amount_micros: number; reason: string;
+  status: "pending" | "approved" | "declined"; auto_approved: boolean;
+  decided_by: string | null; decided_at: string | null; decision_note: string; created_at: string;
+  spent_micros?: number; allowance_micros?: number | null;
+};
+export type AppNotification = {
+  id: number; kind: string; title: string; body: string; link: string; read_at: string | null; created_at: string;
+};
+export type UsageModelRow = {
+  model: string; provider: string; id: string; cost_micros: number; calls: number;
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
+  unpriced_calls?: number; unpriced?: boolean;
+};
+export type MyUsage = {
+  month: string; month_start: string; month_end: string; total_micros: number; calls: number;
+  by_source: Record<string, number>; by_model: Record<string, number>; models: UsageModelRow[];
+};
+export type UsagePersonRow = {
+  user_id: number; name: string; email: string; role: Role; status: string;
+  cost_micros: number; calls: number; input_tokens: number; output_tokens: number;
+  cache_read_tokens: number; cache_write_tokens: number;
+};
+export type AdminUsage = {
+  month: string; month_start: string; month_end: string; timezone: string;
+  total_micros: number; calls: number; unpriced_calls: number; unpriced_models: string[];
+  by_person: UsagePersonRow[]; by_model: UsageModelRow[]; by_source: Record<string, number>;
+  trend: { month: string; cost_micros: number; calls: number }[];
+};
+export type PriceRates = {
+  input_micros: number; output_micros: number; cache_read_micros: number; cache_write_micros: number;
+};
+export type ModelPriceRow = {
+  model: string; provider: string; id: string; name: string; in_catalogue: boolean;
+  custom: boolean; unpriced: boolean;
+  input_micros: number | null; output_micros: number | null;
+  cache_read_micros: number | null; cache_write_micros: number | null;
+  default: PriceRates | null; fallback: PriceRates | null;
+  updated_at: string | null; updated_by: string | null;
+};
+export type AdminEvent = {
+  id: number; at: string; action: string;
+  actor_id: number | null; actor: string | null; actor_name: string | null;
+  target_user_id: number | null; target: string | null; target_name: string | null;
+  details: Record<string, unknown>;
+};
+/** A pending invite as admins see it (never its link: that is shown once, when it is made). */
+export type Invite = {
+  id: number; email: string; role: "member" | "admin"; created_at: string; expires_at: string;
+  emailed_at: string | null; invited_by: string | null;
+};
+/** How people join: "open" (anyone), "domains" (addresses at allowed_domains), "closed" (invites only). */
+export type SignupMode = "open" | "domains" | "closed";
+export type SsoPublic = { enabled: boolean; name: string; only: boolean };
+export type SsoAdmin = { enabled: boolean; issuer: string; client_id: string; has_secret: boolean; name: string; sso_only: boolean };
+export type SigninSettings = { signup: SignupMode; allowed_domains: string[]; email: boolean; allow_signup: boolean; sso: SsoAdmin };
+export type Page<K extends string, T> = Record<K, T[]> & { total: number; offset: number; limit: number; budgets_on?: boolean };
 export type FileEntry = { name: string; path: string; type: "dir" | "file"; size?: number; items?: number };
 export type Artifact = { path: string; name: string; kind: "uploaded" | "produced"; size: number; modified_at: string };
 export type Skill = { name: string; description: string; path: string; files: number; builtin: boolean };
@@ -72,6 +155,8 @@ export type Settings = {
   providers: ProviderEntry[];
   models: ModelEntry[];
   defaults: { model: string; provider: string; base_url: string; has_api_key: boolean };
+  /** False: the company pays for AI here and has turned people's own keys off. */
+  user_keys: boolean;
 };
 /** A file size people can read: 812 B, 4.2 KB, 1.3 MB. */
 /** Effort levels in plain words: how long the model thinks (the same names the server gives the chat's picker). */
@@ -79,6 +164,22 @@ const EFFORT_NAMES: Record<string, string> = { minimal: "Fastest", low: "Quick",
 export const effortName = (e: string) => EFFORT_NAMES[e] ?? (e ? e[0].toUpperCase() + e.slice(1) : e);
 export const formatSize = (n?: number) =>
   n == null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+/** Micro-dollars as money: $12.50, $0.01; an amount that isn't whole cents keeps its digits ($0.0153). */
+export function dollars(micros: number) {
+  const cents = micros % 10_000 === 0;
+  return `$${(micros / 1_000_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: cents ? 2 : 6 })}`;
+}
+/** Dollars a person typed ("12.50", "$1,000") as micro-dollars: null for nothing, NaN for anything else. */
+export function toMicros(text: string): number | null {
+  const t = text.trim().replace(/^\$/, "").replace(/,/g, "");
+  if (!t) return null;
+  return /^\d+(\.\d{0,6})?$/.test(t) ? Math.round(Number(t) * 1_000_000) : NaN;
+}
+/** Micro-dollars as a value for a dollars field ("12.50", "0.0335"; "" for null). */
+export const toDollars = (micros: number | null) => (micros == null ? "" : dollars(micros).slice(1).replace(/,/g, ""));
+/** "January 1", from an ISO day such as 2027-01-01 (no shift through the browser's timezone). */
+export const dayName = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 /** URL of a workspace file: opened in the browser, or downloaded. */
 export const rawUrl = (path: string, download = false) => `/api/files/raw?path=${encodeURIComponent(path)}${download ? "&download=true" : ""}`;
 
@@ -113,7 +214,7 @@ export const api = {
   post: <T>(p: string, b: unknown = {}) => request<T>("POST", p, b),
   put: <T>(p: string, b: unknown) => request<T>("PUT", p, b),
   patch: <T>(p: string, b: unknown) => request<T>("PATCH", p, b),
-  del: <T>(p: string) => request<T>("DELETE", p),
+  del: <T>(p: string, b?: unknown) => request<T>("DELETE", p, b),
 };
 
 export async function uploadFile(path: string, file: File, field: Record<string, string> = {}) {

@@ -204,9 +204,10 @@ export default function TasksPage() {
     load();
   };
   const runNow = async (t: Task) => {
-    const r = await api.post<{ chat_id: number }>(`/tasks/${t.id}/run`);
+    const r = await api.post<{ chat_id: number | null }>(`/tasks/${t.id}/run`);
     refresh();
     if (r.chat_id) navigate(`/c/${r.chat_id}`);
+    else load(); // it didn't start (the monthly budget is used up): its status says so
   };
   const remove = async (t: Task) => {
     await api.del(`/tasks/${t.id}`);
@@ -215,6 +216,7 @@ export default function TasksPage() {
   };
   const badge = (t: Task) =>
     t.last_status === "running" ? <span className="badge warning">Running</span>
+      : t.last_status === "blocked: budget" ? <span className="badge warning" title="It didn't run: your monthly budget is used up.">Budget used up</span>
       : isDone(t) ? <span className="badge">{t.last_status === "error" ? "Failed" : t.last_status === "stopped" ? "Stopped" : "Done"}</span>
       : !t.enabled ? <span className="badge">Paused</span>
       : t.last_status === "error" ? <span className="badge danger">Failed</span>

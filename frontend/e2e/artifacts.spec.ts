@@ -5,6 +5,7 @@ test("a chat's artifacts panel lists the files attached to it and the files the 
   await signUp(page);
   await page.getByTestId("chat-upload").setInputFiles({ name: "sales.csv", mimeType: "text/csv", buffer: Buffer.from("day,eur\nmon,120\n") });
   await expect(page.getByRole("list", { name: "Files to send" })).toContainText("sales.csv");
+  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
   await say(page, "Summarise this");
   await expect(lastAssistant(page)).toContainText("Echo: Summarise this");
 

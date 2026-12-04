@@ -11,16 +11,19 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Connection,
     DateTime,
     Engine,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     create_engine,
     event,
+    false,
     inspect,
     text,
 )
@@ -53,6 +56,26 @@ class Base(DeclarativeBase):
     type_annotation_map = {dict[str, Any]: JSON, list[Any]: JSON}
 
 
+ORG_ID = 1  # one company per install: the organizations table has this one row (made by migration 0007)
+
+
+class Organization(Base):
+    """The company this install serves: the root of tenancy. `settings` is extended by later features
+    (allowed_domains: the email domains that may sign up, see acf.auth.signup_mode; budgets); secrets go in
+    EncryptedText columns, never in it."""
+
+    __tablename__ = "organizations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")  # IANA name
+    settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    oidc_issuer: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    oidc_client_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    oidc_client_secret: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
+    oidc_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -62,6 +85,16 @@ class User(Base):
     # The main account only: a hash of the ACF_ADMIN_PASSWORD last applied (see acf.auth.ensure_admin).
     admin_password_hash: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Nullable so the previous release, which doesn't set it, keeps working in a rolling deploy: null is the one org.
+    org_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, default=ORG_ID)
+    role: Mapped[str] = mapped_column(String(16), default="member", server_default="member")  # acf.auth.ROLES
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # deactivated by an admin
+    # Set by an admin's password reset: the next sign-in must choose a new password before anything else.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # stamped at most every few minutes
+    # Their monthly budget in micro-dollars, set by an admin; null = the company's default (see acf.budget).
+    budget_micros: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    oidc_sub: Mapped[str | None] = mapped_column(String(300), nullable=True, index=True)
     # Per-user model settings (see acf.models); empty values fall back to server defaults.
     # The default model: provider + model id (empty model = the server's default model).
     llm_provider: Mapped[str] = mapped_column(String(64), default="")
@@ -192,11 +225,99 @@ class Task(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    last_status: Mapped[str] = mapped_column(String(20), default="")  # ok | error | running | stopped
+    last_status: Mapped[str] = mapped_column(String(20), default="")  # ok | error | running | stopped | blocked: budget
     last_chat_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     project_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # its runs are chats in it
     # The model ("provider:model") its runs use; "" = the user's default. E.g. a small local model for background jobs.
     model: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AdminEvent(Base):
+    """The admin log: one row per change an admin (or the server, actor_id null) made to an account.
+    `details` holds the emails as they were, so the row still reads after an account is deleted."""
+
+    __tablename__ = "admin_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    action: Mapped[str] = mapped_column(String(40))  # acf.admin.Action
+    target_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class Invite(Base):
+    """An invite link for one email address (see acf.invites). Only the token's hash is kept: the link is shown
+    once. Rows stay after they are used or revoked, so an old link can say what became of it."""
+
+    __tablename__ = "invites"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    role: Mapped[str] = mapped_column(String(16))  # "member" or "admin": an invite never grants owner
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # A sign-up waiting for its address to be confirmed has the name and password hash it was made with (never
+    # the password). Null for an admin's invite: its person chooses both when they accept.
+    name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+class OidcLogin(Base):
+    """Short-lived PKCE + state + nonce challenge for one OIDC SSO sign-in redirect."""
+
+    __tablename__ = "oidc_logins"
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    nonce: Mapped[str] = mapped_column(String(128))
+    code_verifier: Mapped[str] = mapped_column(String(128))
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class BudgetRequest(Base):
+    """A request from a user for extra budget in one month ('YYYY-MM' in the organization's timezone).
+    Approved requests top up `budget.allowance()` for that month."""
+
+    __tablename__ = "budget_requests"
+    __table_args__ = (
+        Index("ix_budget_requests_org_status", "org_id", "status", "created_at"),
+        Index("ix_budget_requests_user_month", "user_id", "month", "status"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    month: Mapped[str] = mapped_column(String(7))
+    amount_micros: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    auto_approved: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decision_note: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Notification(Base):
+    """In-app notifications for budget requests, approvals, and declines."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_user_read", "user_id", "read_at", "created_at"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    link: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -220,6 +341,62 @@ class OAuthToken(Base):
 
     def put(self, attr: str, value: dict[str, Any]) -> None:
         setattr(self, attr, json.dumps(value))
+
+
+class UsageEvent(Base):
+    """The spending ledger: one row per model call (see acf.usage). Rows outlive the user, chat and task they
+    name, so those ids carry no foreign key. The four token counts are disjoint: input_tokens is the input
+    that was neither read from nor written to the provider's cache."""
+
+    __tablename__ = "usage_events"
+    __table_args__ = (
+        Index("ix_usage_events_user_id_at", "user_id", "at"),
+        Index("ix_usage_events_org_id_at", "org_id", "at"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    user_id: Mapped[int] = mapped_column(Integer)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    source: Mapped[str] = mapped_column(String(20))  # chat | subagent | task | review | title | compaction
+    chat_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(300))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_micros: Mapped[int] = mapped_column(BigInteger, default=0)  # millionths of a dollar
+    estimated: Mapped[bool] = mapped_column(Boolean, default=False)  # the provider reported no usage
+    billed: Mapped[bool] = mapped_column(Boolean, default=True)  # False: the user's own key paid
+    # The model had no price: a billed call cost the fallback rates (acf.prices.fallback_price).
+    unpriced: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class SpendMonth(Base):
+    """Billed spend per (user, month 'YYYY-MM' in the organization's timezone). Upserted in the same
+    transaction as each billed UsageEvent so budget checks read one row instead of scanning usage_events."""
+
+    __tablename__ = "spend_months"
+    __table_args__ = (Index("ix_spend_months_org_month", "org_id", "month"),)
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+
+
+class ModelPrice(Base):
+    """An admin's price for a model, in micro-dollars per million tokens; it replaces the default in
+    acf.models.PRICES (see acf.prices)."""
+
+    __tablename__ = "model_prices"
+    model: Mapped[str] = mapped_column(String(300), primary_key=True)  # "provider:model"
+    input_micros: Mapped[int] = mapped_column(BigInteger)
+    output_micros: Mapped[int] = mapped_column(BigInteger)
+    cache_read_micros: Mapped[int] = mapped_column(BigInteger)
+    cache_write_micros: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)  # a user id
 
 
 _engine = None

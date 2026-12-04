@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { acp, cancel, loadSession, lostConnection, newSession, prompt, setConfigOption, WORKSPACE_URI, type AcpNotification, type ConfigOption, type AgentInfo, type Attachment, type Learned, type ParentSession, type SessionUpdate, type ToolStatus, type Usage, type UsageMeta } from "../acp";
 import { api, ApiError, formatSize, rawUrl, uploadFile, type Artifact, type ChatSummary, type Skill } from "../api";
 import { Topbar, useApp } from "../App";
+import { BudgetNote } from "../components/BudgetNote";
 import { MoreMenu } from "../components/Menu";
 import ChatView from "../openui/ChatView";
 import { MARKDOWN, MarkdownDoc } from "../components/MarkdownDoc";
@@ -920,6 +921,7 @@ function Home({ onStart, draft = "", notice }: { onStart: (t: string, files: Att
           {notice && <p className="notice" role="status">{notice}</p>}
         </div>
         <div className="stack">
+          <BudgetNote />
           <Composer key={draft} initial={draft} onSend={(t, f) => onStart(t, f, choice.current)} running={false}
             placeholder="Ask anything, or describe a job to do" options={options} onOption={pick} />
           {/* What the agent has to work with; each part links to where it lives. */}
@@ -1229,8 +1231,11 @@ export default function ChatPage() {
                 <Link className="btn sm" to={`/c/${sub.parent.sessionId}`}>Back to the chat</Link>
               </div>
             ) : (
-              <Composer key={sid} onSend={(t, f) => send(t, sid, f)} onStop={stop} running={running} options={options} onOption={chooseOption}
-                background={background} />
+              <>
+                <BudgetNote />
+                <Composer key={sid} onSend={(t, f) => send(t, sid, f)} onStop={stop} running={running} options={options} onOption={chooseOption}
+                  background={background} />
+              </>
             )}
           </div>
         </div>

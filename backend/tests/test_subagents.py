@@ -9,6 +9,7 @@ from acf.db import Message, session_scope
 from acf.llm import LLMConfig
 from tests.acp_client import acp_connect
 from tests.conftest import prompt, send
+from tests.fakes import fake_llm
 
 
 async def new_chat(client) -> int:
@@ -78,6 +79,21 @@ async def test_the_main_agent_picks_each_sub_agents_model(client, user, monkeypa
     ids = [c["toolCallId"] for c in turn.of("tool_call")]
     assert [by_call[i] for i in ids] == [f"Model: {m}" for m in models]
     assert [agent_meta(turn, i)["model"] for i in ids] == models
+
+
+async def test_a_sub_agent_runs_only_on_a_model_the_user_has_on(client, user):
+    r = await client.patch("/api/settings/models", json={"key": "anthropic:claude-sonnet-5-5", "enabled": False})
+    assert r.status_code == 200, r.text
+    chat_id = await new_chat(client)
+    fake_llm.REQUESTS.clear()
+    script = "\n".join([agent("Made up", "hi", "claude-made-up-9"), agent("Off", "hi", "claude-sonnet-5-5")])
+    turn = await send(client, chat_id, script)
+    texts = [r["text"] for r in turn.results]
+    assert all(r["status"] == "failed" for r in turn.results), turn.results
+    assert "'claude-made-up-9' is not one of the user's models" in texts[0]
+    assert "'claude-sonnet-5-5' is not one of the user's models" in texts[1]
+    asked = {req["body"].get("model") for req in fake_llm.REQUESTS}
+    assert asked.isdisjoint({"claude-made-up-9", "claude-sonnet-5-5"})
 
 
 async def test_sub_agents_have_the_tools_but_cannot_start_sub_agents(client, user):

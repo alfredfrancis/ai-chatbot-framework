@@ -17,8 +17,14 @@ backend/acf/
   config.py          ACF_* settings — always read as `config.settings` (tests reload it)
   db.py              SQLAlchemy models + session helpers (PostgreSQL in Docker, SQLite by default); migrate()
   migrations/        Alembic migrations, run at startup; `make migration m="…"` writes one from model changes
-  auth.py            email/password (scrypt), cookie sessions
-  llm.py             LangChain init_chat_model, friendly errors, token estimate
+  auth.py            email/password (scrypt), cookie sessions, roles (member < admin < owner), require_role
+  admin.py           managing people: roles, the last-owner rule, deactivation, resets, deletion, the admin log
+  invites.py         invite links (hashed, single use, rate limited through the bus); sign-up domains live in auth.py
+  mailer.py          optional SMTP (ACF_SMTP_*), sent in a worker thread, best-effort
+  llm.py             LangChain init_chat_model, friendly errors, token estimate; `traced` wraps every model call
+  usage.py           spending ledger: one usage_events row per model call (from `traced`); month spend
+  budget.py          monthly budgets: org default, per-user override, company cap; `check`/`stops` gate new billed work
+  prices.py          model prices (admin overrides in model_prices, defaults next to the models list), cost in micro-dollars
   agent/loop.py      Run: steering, stop, parallel tools, compaction, events, history repair
   agent/tools.py     read / write / edit / bash + output truncation
   agent/subagents.py the `agent` tool: sub-agents with a fresh context and their own model, run in parallel
@@ -42,7 +48,7 @@ backend/acf/
   scheduler.py       tasks: repeating (cron) or one-off (run_at)
   system_mcp.py      built-in `system` MCP server: app features for the agent (tasks)
   api/routes.py      every HTTP endpoint
-backend/tests/       pytest; fakes/ = scripted model server + stdio MCP + OAuth MCP servers
+backend/tests/       pytest; fakes/ = scripted model server + stdio MCP + OAuth MCP + SMTP servers
 frontend/src/        React + Vite; pages/ per screen; openui/ = the component library personal apps and chat views are written in; styles.css (components) + tokens.css (generated)
 design/              tokens.json (source of truth), README.md (brand book), components.css
 PRODUCT.md           who it's for, purpose, principles, accessibility bar (read before UI or copy work)

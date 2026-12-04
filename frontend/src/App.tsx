@@ -1,13 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { acp } from "./acp";
-import { api, ApiError, type AppSummary, type ChatSummary, type Project, type User } from "./api";
+import { api, ApiError, atLeast, type AppNotification, type AppSummary, type Budget, type ChatSummary, type Project, type User } from "./api";
+import { Dialog } from "./components/Dialog";
 import {
-  IconApp, IconChat, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
+  IconApp, IconBell, IconChat, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPeople, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
 } from "./components/icons";
 import AppPage from "./pages/AppView";
 import AppsPage, { CREATE_APP_PROMPT } from "./pages/Apps";
-import AuthPage from "./pages/Auth";
+import { AdminLogPage, BudgetsPage, PeoplePage, SigninPage, UsagePage } from "./pages/Admin";
+import AuthPage, { ChangePasswordPage } from "./pages/Auth";
+import InvitePage from "./pages/Invite";
 import ChatPage from "./pages/Chat";
 import ConnectionsPage from "./pages/Connections";
 import FilesPage from "./pages/Files";
@@ -21,6 +24,10 @@ import TasksPage from "./pages/Tasks";
 type Counts = { files: number; skills: number; tasks: number; connections: number };
 type AppCtx = {
   user: User; chats: ChatSummary[]; apps: AppSummary[]; projects: Project[]; counts: Counts; refresh: () => void; openNav: () => void; openCommands: () => void;
+  /** The user's monthly budget (null until known); refresh() reads it again. */
+  budget: Budget | null;
+  notifications: AppNotification[];
+  unreadNotifications: number;
   signOut: () => void;
 };
 const Ctx = createContext<AppCtx | null>(null);
@@ -35,6 +42,8 @@ const GO = [
   { key: "k", to: "/connections", label: "Connections", icon: <IconPlug /> },
   { key: ",", to: "/settings", label: "Settings", icon: <IconGear /> },
 ];
+/** Admins and owners also go to the admin area (G then A). */
+const ADMIN_GO = { key: "a", to: "/admin", label: "Admin", icon: <IconPeople /> };
 
 /** Top bar: breadcrumb on the left, actions on the right, menu button on phones.
  *  `phoneOnly` pages carry their title in a PageHeader instead, so the bar only shows on phones (for the menu button). */
@@ -121,16 +130,27 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [counts, setCounts] = useState<Counts>({ files: 0, skills: 0, tasks: 0, connections: 0 });
   const [sandbox, setSandbox] = useState<string>("");
+  const [budget, setBudget] = useState<Budget | null>(null);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const admin = atLeast(user.role, "admin");
+  const go = useMemo(() => (admin ? [...GO, ADMIN_GO] : GO), [admin]);
 
   const refresh = useCallback(() => {
     api.get<ChatSummary[]>("/chats").then(setChats).catch(() => {});
     api.get<AppSummary[]>("/apps").then(setApps).catch(() => {});
     api.get<Project[]>("/projects").then(setProjects).catch(() => {});
     api.get<{ state: string }>("/sandbox").then((r) => setSandbox(r.state)).catch(() => {});
+    api.get<Budget>("/budget/me").then(setBudget).catch(() => {});
+    api.get<{ notifications: AppNotification[]; unread: number }>("/notifications").then((r) => {
+      setNotifications(r.notifications);
+      setUnreadNotifications(r.unread);
+    }).catch(() => {});
     Promise.all([
       api.get<{ entries: unknown[] }>("/files").then((r) => r.entries.length).catch(() => 0),
       api.get<unknown[]>("/skills").then((r) => r.length).catch(() => 0),
@@ -152,7 +172,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       const k = e.key.toLowerCase();
       if (pendingG && Date.now() - pendingG < 1200) {
         pendingG = 0;
-        const dest = GO.find((g) => g.key === k);
+        const dest = go.find((g) => g.key === k);
         if (dest) { e.preventDefault(); navigate(dest.to); }
         return;
       }
@@ -161,7 +181,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cmdOpen, navigate]);
+  }, [cmdOpen, navigate, go]);
 
   // Signing back in starts at home, wherever the person signed out from.
   const signOut = async () => { await api.post("/auth/logout").catch(() => {}); acp.close(); navigate("/", { replace: true }); onSignOut(); };
@@ -172,7 +192,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     { id: "new-task", group: "Actions", label: "New task", icon: <IconClock />, run: () => navigate("/tasks?new=1") },
     { id: "upload-skill", group: "Actions", label: "Upload a skill", icon: <IconSpark />, run: () => navigate("/skills") },
     { id: "sign-out", group: "Actions", label: "Sign out", icon: <IconLogout />, run: signOut },
-    ...GO.map((g) => ({ id: `go-${g.key}`, group: "Go to", label: g.label, icon: g.icon, keys: ["G", g.key.toUpperCase()], run: () => navigate(g.to) })),
+    ...go.map((g) => ({ id: `go-${g.key}`, group: "Go to", label: g.label, icon: g.icon, keys: ["G", g.key.toUpperCase()], run: () => navigate(g.to) })),
     { id: "create-app", group: "Actions", label: "Create an app", icon: <IconApp />, run: () => navigate("/", { state: { draft: CREATE_APP_PROMPT } }) },
     { id: "all-apps", group: "Your apps", label: "See all apps", icon: <IconApp />, run: () => navigate("/apps") },
     ...apps.map((a) => ({ id: `app-${a.id}`, group: "Your apps", label: a.title, icon: <IconApp />, run: () => navigate(`/apps/${a.id}`) })),
@@ -188,8 +208,13 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   );
   const onChat = location.pathname === "/" || location.pathname.startsWith("/c/");
 
+  const markRead = async (id?: number) => {
+    const r = await api.post<{ notifications: AppNotification[]; unread: number }>("/notifications/read", id ? { id } : {}).catch(() => null);
+    if (r) { setNotifications(r.notifications); setUnreadNotifications(r.unread); }
+  };
+
   return (
-    <Ctx.Provider value={{ user, chats, apps, projects, counts, refresh, openNav: () => setNavOpen(true), openCommands: () => setCmdOpen(true), signOut }}>
+    <Ctx.Provider value={{ user, chats, apps, projects, counts, budget, notifications, unreadNotifications, refresh, openNav: () => setNavOpen(true), openCommands: () => setCmdOpen(true), signOut }}>
       <div className="shell">
         {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
         <nav className={`sidebar${navOpen ? " open" : ""}`} aria-label="Main">
@@ -204,6 +229,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           {nav("/skills", "Skills", <IconSpark />, counts.skills)}
           {nav("/tasks", "Tasks", <IconClock />, counts.tasks)}
           {nav("/connections", "Connections", <IconPlug />, counts.connections)}
+          {admin && nav("/admin", "Admin", <IconPeople />, 0)}
           {apps.length > 0 && (
             <div className="apps-nav" role="group" aria-labelledby="apps-nav-label">
               <div className="section-label" id="apps-nav-label">Your apps</div>
@@ -231,11 +257,37 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                 {LIVE.includes(sandbox) && <span className="live-dot" aria-hidden="true" />}{SANDBOX_LABEL[sandbox] ?? `Sandbox ${sandbox}`}
               </span>}
             </span>
+            <button type="button" className="btn ghost icon notif-btn" aria-label={unreadNotifications ? `Notifications (${unreadNotifications} unread)` : "Notifications"}
+              title="Notifications" onClick={() => setNotifOpen(true)}>
+              <IconBell />{unreadNotifications > 0 && <span className="notif-count">{unreadNotifications}</span>}
+            </button>
             <NavLink to="/settings" className={({ isActive }) => `btn ghost icon${isActive ? " on" : ""}`} aria-label="Settings" title="Settings"><IconGear /></NavLink>
           </div>
         </nav>
         <div className="main"><Outlet /></div>
         {cmdOpen && <CommandMenu commands={commands} onClose={() => setCmdOpen(false)} />}
+        {notifOpen && (
+          <Dialog title="Notifications" onClose={() => setNotifOpen(false)} actions={<>
+            {unreadNotifications > 0 && <button type="button" className="btn" onClick={() => markRead()}>Mark all read</button>}
+            <button type="button" className="btn primary" onClick={() => setNotifOpen(false)} data-autofocus>Done</button>
+          </>}>
+            {notifications.length === 0 ? (
+              <p className="hint">No notifications yet.</p>
+            ) : (
+              <div className="list">
+                {notifications.map((n) => (
+                  <button key={n.id} type="button" className={`lrow notif-item${n.read_at ? "" : " unread"}`}
+                    onClick={() => { if (!n.read_at) markRead(n.id); setNotifOpen(false); if (n.link) navigate(n.link); }}>
+                    <div className="grow" style={{ textAlign: "left" }}>
+                      <div className="title">{n.title}</div>
+                      {n.body && <div className="meta">{n.body}</div>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </Dialog>
+        )}
       </div>
     </Ctx.Provider>
   );
@@ -258,6 +310,8 @@ function Offline({ onRetry }: { onRetry: () => void }) {
 export default function App() {
   // undefined: loading; null: signed out; "offline": the server couldn't be reached at all.
   const [user, setUser] = useState<User | null | "offline" | undefined>(undefined);
+  // An invite or confirmation link (/invite#token, /confirm#token) shows its own page, signed in or not.
+  const [invite, setInvite] = useState(() => window.location.pathname === "/invite" || window.location.pathname === "/confirm");
   const load = useCallback(() => {
     api.get<{ user: User }>("/auth/me").then((r) => setUser(r.user))
       .catch((e) => setUser(e instanceof ApiError ? null : "offline"));
@@ -265,6 +319,11 @@ export default function App() {
   useEffect(load, [load]);
   if (user === undefined) return null;
   if (user === "offline") return <Offline onRetry={() => { setUser(undefined); load(); }} />;
+  if (invite) {
+    const joined = (u: User) => { window.history.replaceState(null, "", "/"); setInvite(false); setUser(u); };
+    return <InvitePage user={user} onDone={joined} onSignOut={() => setUser(null)} />;
+  }
+  if (user?.must_change_password) return <ChangePasswordPage user={user} onDone={setUser} onSignOut={() => setUser(null)} />;
   return (
     <BrowserRouter>
       <Routes>
@@ -285,6 +344,12 @@ export default function App() {
               <Route path="/tasks" element={<TasksPage />} />
               <Route path="/connections" element={<ConnectionsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/admin" element={<Navigate to="/admin/people" replace />} />
+              <Route path="/admin/people" element={<PeoplePage />} />
+              <Route path="/admin/budgets" element={<BudgetsPage />} />
+              <Route path="/admin/usage" element={<UsagePage />} />
+              <Route path="/admin/sign-in" element={<SigninPage />} />
+              <Route path="/admin/log" element={<AdminLogPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </>

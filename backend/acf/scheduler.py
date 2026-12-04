@@ -18,9 +18,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from croniter import croniter
 from sqlalchemy.orm import Session
 
-from acf import bus, config, logs, models, projects
+from acf import budget, bus, config, logs, models, projects
 from acf.agent import loop as agent
 from acf.db import Chat, Message, Task, User, session_scope, utcnow
+from acf.llm import LLMConfig
 
 log = logging.getLogger("acf.scheduler")
 
@@ -160,12 +161,15 @@ def update(task: Task, fields: dict[str, Any]) -> Task:
 
 
 def _open_chat(task_id: int) -> tuple[User, int, str] | None:
-    """A new chat for a run of the task: (user, chat id, prompt), or None if the task is gone."""
+    """A new chat for a run of the task: (user, chat id, prompt), or None if the task is gone or its owner's
+    account is deactivated (its schedule moves on; a one-off task is used up)."""
     with session_scope() as db:
         task = db.get(Task, task_id)
         if task is None:
             return None
         user = db.get(User, task.user_id)
+        if user is None or user.disabled_at is not None:
+            return None
         stamp = datetime.now(ZoneInfo(task.timezone)).strftime("%d %b %H:%M")
         title = f"{task.name[:180]} · {stamp}"
         chat = Chat(
@@ -174,6 +178,20 @@ def _open_chat(task_id: int) -> tuple[User, int, str] | None:
         db.add(chat)
         db.flush()
         return user, chat.id, task.prompt
+
+
+BLOCKED = "blocked: budget"  # last_status of a run that didn't start: its owner's monthly budget is spent
+
+
+def _blocked(task_id: int) -> bool:
+    """Whether the task's owner has no budget left for its model this month (their own key is never stopped)."""
+    with session_scope() as db:
+        task = db.get(Task, task_id)
+        user = db.get(User, task.user_id) if task else None
+        if task is None or user is None:
+            return False
+        cfg = LLMConfig.for_user(user, task.model)
+    return budget.stops(cfg) is not None
 
 
 def _set(task_id: int, **fields: Any) -> None:
@@ -190,6 +208,9 @@ async def run_task(task_id: int) -> int | None:
     if not await bus.current().lock(lock):
         return None
     try:
+        if await asyncio.to_thread(_blocked, task_id):  # no chat: a task due every minute would fill the list
+            await asyncio.to_thread(_set, task_id, last_status=BLOCKED, last_run_at=utcnow())
+            return None
         opened = await asyncio.to_thread(_open_chat, task_id)
         if opened is None:
             return None
@@ -199,11 +220,12 @@ async def run_task(task_id: int) -> int | None:
         feed, _ = await agent.start(user, chat_id, prompt)
         await asyncio.to_thread(_set, task_id, last_status="running", last_run_at=utcnow(), last_chat_id=chat_id)
         try:
-            ok = bool((await asyncio.shield(feed.wait())).get("ok"))
+            done = await asyncio.shield(feed.wait())
+            status = BLOCKED if done.get("stop_reason") == "refusal" else "ok" if done.get("ok") else "error"
         except Exception:  # noqa: BLE001
             log.exception("task %s failed", task_id)
-            ok = False
-        await asyncio.to_thread(_set, task_id, last_status="ok" if ok else "error")
+            status = "error"
+        await asyncio.to_thread(_set, task_id, last_status=status)
         return chat_id
     finally:
         await bus.current().unlock(lock)
@@ -262,15 +284,31 @@ async def recover() -> None:
 
 
 def _claim_due(now: datetime) -> list[int]:
-    """Claim every due task: only the process whose update moves next_run_at on starts it."""
+    """Claim every due task: only the process whose update moves next_run_at on starts it. A deactivated
+    account's tasks are claimed (their schedule moves on) but not started. A blocked one-off task stays
+    enabled and pending so it runs once budget is available."""
     started = []
     with session_scope() as db:
         due = (
-            db.query(Task.id, Task.next_run_at, Task.schedule, Task.timezone, Task.run_at)
+            db.query(
+                Task.id,
+                Task.next_run_at,
+                Task.schedule,
+                Task.timezone,
+                Task.run_at,
+                Task.model,
+                Task.last_status,
+                User,
+            )
+            .join(User, User.id == Task.user_id)
             .filter(Task.enabled.is_(True), Task.next_run_at.is_not(None), Task.next_run_at <= now)
             .all()
         )
-    for task_id, due_at, schedule, tz, run_at in due:
+    for task_id, due_at, schedule, tz, run_at, model, last_status, user in due:
+        if run_at is not None and user.disabled_at is None and budget.stops(LLMConfig.for_user(user, model)):
+            if last_status != BLOCKED:
+                _set(task_id, last_status=BLOCKED, last_run_at=now)
+            continue
         # one-off: it never runs again by itself
         after = {Task.next_run_at: None, Task.enabled: False} if run_at is not None else {}
         after = after or {Task.next_run_at: next_run(schedule, tz, now)}
@@ -280,7 +318,7 @@ def _claim_due(now: datetime) -> list[int]:
                 .filter(Task.id == task_id, Task.next_run_at == due_at)
                 .update(after, synchronize_session=False)
             )
-        if claimed:
+        if claimed and user.disabled_at is None:
             started.append(task_id)
     return started
 
