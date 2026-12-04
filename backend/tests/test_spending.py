@@ -499,47 +499,46 @@ async def test_admin_usage_views_trend_and_csv(client, user, owner_client):
     with session_scope() as db:
         db.get(User, user["id"]).name = "=SUM(1,2)"
         # Backdate one billed event into previous month and add one current-month unpriced call.
-        db.add_all(
-            [
-                UsageEvent(
-                    org_id=ORG_ID,
-                    user_id=user["id"],
-                    at=datetime(prev_y, prev_m, 15, 12, 0),
-                    source="chat",
-                    provider="anthropic",
-                    model="claude-opus-5-5",
-                    input_tokens=1000,
-                    output_tokens=100,
-                    cost_micros=250_000,
-                    billed=True,
-                ),
-                UsageEvent(
-                    org_id=ORG_ID,
-                    user_id=user["id"],
-                    at=now,
-                    source="chat",
-                    provider="anthropic",
-                    model="claude-unpriced-9",
-                    input_tokens=500,
-                    output_tokens=50,
-                    cost_micros=100_000,
-                    billed=True,
-                    unpriced=True,
-                ),
-                UsageEvent(
-                    org_id=ORG_ID,
-                    user_id=user["id"],
-                    at=now,
-                    source="chat",
-                    provider="anthropic",
-                    model="claude-opus-5-5",
-                    input_tokens=500,
-                    output_tokens=50,
-                    cost_micros=999_999,
-                    billed=False,  # user's own key: never counted in admin billed totals
-                ),
-            ]
-        )
+        for ev in (
+            UsageEvent(
+                org_id=ORG_ID,
+                user_id=user["id"],
+                at=datetime(prev_y, prev_m, 15, 12, 0),
+                source="chat",
+                provider="anthropic",
+                model="claude-opus-5-5",
+                input_tokens=1000,
+                output_tokens=100,
+                cost_micros=250_000,
+                billed=True,
+            ),
+            UsageEvent(
+                org_id=ORG_ID,
+                user_id=user["id"],
+                at=now,
+                source="chat",
+                provider="anthropic",
+                model="claude-unpriced-9",
+                input_tokens=500,
+                output_tokens=50,
+                cost_micros=100_000,
+                billed=True,
+                unpriced=True,
+            ),
+            UsageEvent(
+                org_id=ORG_ID,
+                user_id=user["id"],
+                at=now,
+                source="chat",
+                provider="anthropic",
+                model="claude-opus-5-5",
+                input_tokens=500,
+                output_tokens=50,
+                cost_micros=999_999,
+                billed=False,  # user's own key: never counted in admin billed totals
+            ),
+        ):
+            usage.record_event(db, ev)
 
     res = await owner_client.get("/api/admin/usage")
     assert res.status_code == 200

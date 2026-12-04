@@ -61,7 +61,7 @@ from acf import budget, bus, config, logs, skills, telemetry, workspace
 from acf.agent import prompt, review, subagents, titles, transcripts, usage
 from acf.agent.tools import BUILTIN_TOOLS, Tool, ToolContext, ToolResult, call_tool, gather_calls
 from acf.db import Chat, Message, Project, User, session_scope, utcnow
-from acf.llm import LLMConfig, LLMError, calls_of, estimate_tokens, friendly_error, make_model, traced
+from acf.llm import LLMConfig, LLMError, calls_of, estimate_tokens, friendly_error, make_model, system_message, traced
 from acf.llm import text_of as _text_of
 from acf.mcp_client import McpHub
 from acf.sandbox import get_sandbox, using
@@ -416,9 +416,7 @@ class Run:
             self.system = "".join(text for _, text in sections)
             skill_names = [sk.name for sk in skills.list_skills(self.user.id)]
             window = usage.window(base_model, cfg.context_window)
-            system = SystemMessage(
-                content=[{"type": "text", "text": self.system, "cache_control": {"type": "ephemeral"}}]
-            )
+            system = system_message(cfg.provider, self.system)
             try:
                 # A token window set for the model: compact at 80% of it (else ACF_COMPACT_TOKENS).
                 limit = int(cfg.context_window * 0.8) if cfg.context_window else config.settings.compact_tokens

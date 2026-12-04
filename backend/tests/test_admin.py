@@ -460,7 +460,7 @@ async def test_reset_password_must_be_changed_at_next_sign_in(people):
     assert (await maya.client.get("/api/chats")).status_code == 200  # this session stays signed in
     # Later changes need the current password.
     wrong = await maya.client.post("/api/auth/password", json={"new_password": "another one!", "current_password": "x"})
-    assert wrong.status_code == 403
+    assert wrong.status_code == 400
 
 
 async def test_a_new_password_ends_the_token_and_open_connections(people):

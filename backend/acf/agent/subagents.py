@@ -28,12 +28,12 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage, message_to_dict
+from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage, message_to_dict
 
 from acf import budget, bus, config
 from acf.agent.tools import Tool, ToolContext, ToolResult, call_tool, gather_calls, tool_title
 from acf.db import Chat, Message, User, session_scope
-from acf.llm import LLMConfig, LLMError, calls_of, friendly_error, make_model, text_of, traced
+from acf.llm import LLMConfig, LLMError, calls_of, friendly_error, make_model, system_message, text_of, traced
 
 NAME = "agent"
 MAX_PROMPT = 50_000
@@ -202,12 +202,7 @@ async def _work(
         )
 
     # The turn's prompt first, unchanged, so a sub-agent on the main agent's model reads it from the cache.
-    head = SystemMessage(
-        content=[
-            {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}},
-            {"type": "text", "text": ROLE.lstrip() if not system else ROLE},
-        ]
-    )
+    head = system_message(cfg.provider, system, ROLE.lstrip() if not system else ROLE)
     history: list[BaseMessage] = [HumanMessage(str(args["prompt"]))]
     text = ""
     for step in range(config.settings.max_agent_steps):

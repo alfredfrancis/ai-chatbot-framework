@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any
 
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, SystemMessage
 from opentelemetry.trace import SpanKind
 
 from acf import config, models, telemetry, usage
@@ -23,6 +25,7 @@ from acf.prices import Tokens
 
 # What "fast" means for a sub-agent, per provider (ACF_SUBAGENT_FAST_MODEL overrides it).
 FAST_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-4.1-mini"}
+KADO_BASE_URL = "https://api.kado.so/v1"
 
 
 # Sent instead of a key when the user has none for their own provider or server.
@@ -31,6 +34,17 @@ NO_KEY = "not-set"
 
 class LLMError(RuntimeError):
     pass
+
+
+def _safety_identifier(user: Any) -> str:
+    """Stable, pseudonymous per-user identifier for providers that enforce per-user limits (Kado)."""
+    uid = getattr(user, "id", None)
+    if uid is None:
+        return ""
+    s = config.settings
+    key = (s.secret_key or s.public_url or "acf").encode()
+    digest = hmac.new(key, f"kado:{uid}".encode(), hashlib.sha256).hexdigest()[:24]
+    return f"usr_{digest}"
 
 
 @dataclass
@@ -46,6 +60,7 @@ class LLMConfig:
     chat_id: int | None = None
     task_id: int | None = None
     billed: bool = True  # the server's key pays; False when the user's own key does
+    safety_identifier: str = ""  # opaque per-user id for providers that expect one (e.g. Kado)
 
     @property
     def key(self) -> str:
@@ -80,6 +95,7 @@ class LLMConfig:
             context_window=models.window_for(user, key),
             user_id=user.id,
             billed=server_address and not own_key,
+            safety_identifier=_safety_identifier(user) if provider == "kado" else "",
         )
 
     @classmethod
@@ -97,7 +113,7 @@ class LLMConfig:
                     model, effort, task_id = chat.model, chat.effort, chat.task_id
         return replace(cls.for_user(user, model, effort), chat_id=chat_id, task_id=task_id)
 
-    def with_model(self, choice: str, user: Any) -> LLMConfig:
+    def with_model(self, choice: str, user: Any = None) -> LLMConfig:
         """These settings for a sub-agent: "inherit" (or nothing) keeps the model, "fast" is the provider's
         small model, anything else is the id of one of the user's models that is on. The provider, address
         and key never change, so a model the main agent names can't send the key anywhere else. Raises
@@ -108,7 +124,11 @@ class LLMConfig:
         if choice == "fast":
             choice = config.settings.subagent_fast_model or FAST_MODELS.get(self.provider) or self.model
         else:
-            on = [m["id"] for m in models.user_models(user) if m["enabled"] and m["provider"] == self.provider]
+            on = (
+                [m["id"] for m in models.user_models(user) if m["enabled"] and m["provider"] == self.provider]
+                if user is not None
+                else []
+            )
             if choice not in on:
                 raise LLMError(
                     f'The model \'{choice}\' is not one of the user\'s models. Use "inherit", "fast" or one of: '
@@ -146,12 +166,29 @@ def make_model(cfg: LLMConfig) -> BaseChatModel:
             kwargs["stream_usage"] = True
         if cfg.effort:
             kwargs["reasoning_effort"] = cfg.effort
+    elif cfg.provider == "kado":
+        kwargs["base_url"] = cfg.base_url or KADO_BASE_URL
+        kwargs["timeout"] = 600
+        kwargs["stream_usage"] = True
+        if cfg.safety_identifier:
+            kwargs["extra_body"] = {"safety_identifier": cfg.safety_identifier}
+    provider = "openai" if cfg.provider == "kado" else cfg.provider
     try:
-        return init_chat_model(cfg.model, model_provider=cfg.provider, **kwargs)
+        return init_chat_model(cfg.model, model_provider=provider, **kwargs)
     except ImportError as e:
         raise LLMError(f"Provider '{cfg.provider}' is not installed: {e}") from e
     except Exception as e:  # noqa: BLE001 - bad provider names, missing keys…
         raise LLMError(f"Could not set up the model: {e}") from e
+
+
+def system_message(provider: str, *parts: str) -> SystemMessage:
+    """System prompt as a plain string for OpenAI-compatible gateways like Kado, or with cache_control
+    blocks where providers support it."""
+    if provider == "kado":
+        return SystemMessage(content="".join(parts))
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": parts[0], "cache_control": {"type": "ephemeral"}}]
+    blocks.extend({"type": "text", "text": p} for p in parts[1:] if p)
+    return SystemMessage(content=blocks)
 
 
 class ModelCall:

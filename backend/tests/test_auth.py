@@ -38,6 +38,48 @@ async def test_users_are_isolated(client, user):
     assert (await client.get("/api/chats")).json() == []
 
 
+async def test_change_password_signs_out_other_sessions(client):
+    import httpx
+
+    from acf.main import create_app
+
+    email = f"pw-{time.time_ns()}@example.com"
+    await client.post("/api/auth/signup", json={"email": email, "password": "old password"})
+    other = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app()), base_url="http://test"
+    )  # another browser
+    async with other:
+        await other.post("/api/auth/login", json={"email": email, "password": "old password"})
+        assert (await other.get("/api/auth/me")).status_code == 200
+
+        wrong = await client.post(
+            "/api/auth/password", json={"current_password": "not it at all", "new_password": "new password"}
+        )
+        assert wrong.status_code == 400
+        assert wrong.json()["detail"] == "Your current password is wrong"
+        short = await client.post(
+            "/api/auth/password", json={"current_password": "old password", "new_password": "short"}
+        )
+        assert short.status_code == 422
+
+        ok = await client.post(
+            "/api/auth/password", json={"current_password": "old password", "new_password": "new password"}
+        )
+        assert ok.status_code == 200
+        assert (await client.get("/api/auth/me")).status_code == 200  # this browser stays signed in
+        assert (await other.get("/api/auth/me")).status_code == 401  # every other one is signed out
+
+    await client.post("/api/auth/logout")
+    bad = await client.post("/api/auth/login", json={"email": email, "password": "old password"})
+    assert bad.status_code == 401
+    assert (await client.post("/api/auth/login", json={"email": email, "password": "new password"})).status_code == 200
+
+
+async def test_change_password_needs_sign_in(client):
+    r = await client.post("/api/auth/password", json={"current_password": "whatever1", "new_password": "whatever2"})
+    assert r.status_code == 401
+
+
 @pytest.fixture
 def env(monkeypatch):
     """Set ACF_* variables for one test; settings are re-read and restored afterwards."""
@@ -110,6 +152,56 @@ async def test_admin_account_from_env(client, env):
     assert bad.status_code == 401
     ok = await client.post("/api/auth/login", json={"email": email, "password": "second password"})
     assert ok.status_code == 200
+
+
+async def test_admin_password_changed_in_the_app_survives_a_restart(client, env):
+    from acf import auth, db
+
+    email = f"boss-{time.time_ns()}@example.com"
+    env(ADMIN_EMAIL=email, ADMIN_PASSWORD="env password")
+    with db.session_scope() as s:
+        auth.ensure_admin(s)
+    await client.post("/api/auth/login", json={"email": email, "password": "env password"})
+    r = await client.post(
+        "/api/auth/password", json={"current_password": "env password", "new_password": "my own password"}
+    )
+    assert r.status_code == 200
+
+    # A restart with the same ACF_ADMIN_PASSWORD keeps the password chosen in the app, and the session.
+    with db.session_scope() as s:
+        auth.ensure_admin(s)
+    assert (await client.get("/api/auth/me")).status_code == 200
+    assert (
+        await client.post("/api/auth/login", json={"email": email, "password": "my own password"})
+    ).status_code == 200
+
+    # A new ACF_ADMIN_PASSWORD still wins: the way back in when the password is forgotten.
+    env(ADMIN_PASSWORD="reset password")
+    with db.session_scope() as s:
+        auth.ensure_admin(s)
+    assert (await client.get("/api/auth/me")).status_code == 401
+    assert (
+        await client.post("/api/auth/login", json={"email": email, "password": "my own password"})
+    ).status_code == 401
+    assert (
+        await client.post("/api/auth/login", json={"email": email, "password": "reset password"})
+    ).status_code == 200
+
+
+async def test_admin_account_from_before_the_password_change_feature(client, env):
+    """Accounts made before the app remembered which ACF_ADMIN_PASSWORD it applied are not reset needlessly."""
+    from acf import auth, db
+    from acf.db import User
+
+    email = f"boss-{time.time_ns()}@example.com"
+    env(ADMIN_EMAIL=email, ADMIN_PASSWORD="env password")
+    with db.session_scope() as s:
+        auth.ensure_admin(s)
+        s.query(User).filter_by(email=email).one().admin_password_hash = None  # as the previous release left it
+    await client.post("/api/auth/login", json={"email": email, "password": "env password"})
+    with db.session_scope() as s:
+        auth.ensure_admin(s)
+    assert (await client.get("/api/auth/me")).status_code == 200
 
 
 async def test_signup_is_committed_before_the_response_is_sent():

@@ -24,7 +24,7 @@ TEXT_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 _ctx: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("acf_log_ctx", default=None)
 _providers: list[Callable[[], dict[str, Any]]] = []
 
-_SECRET = re.compile(r"(?i)\b(?:sk-[\w-]{8,}|acp_[\w-]{8,}|bearer\s+[\w.~+/=-]{8,})")
+_SECRET = re.compile(r"(?i)\b(?:sk-[\w-]{8,}|kado_[\w-]{8,}|acp_[\w-]{8,}|bearer\s+[\w.~+/=-]{8,})")
 _HEADER = re.compile(
     r"(?i)\b(authorization|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]secret)"
     r"(['\"]?\s*[:=]\s*['\"]?)(?:bearer\s+)?[^\s,'\"}&]+"

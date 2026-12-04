@@ -33,6 +33,33 @@ test("switch to an OpenAI-compatible model server", async ({ page }) => {
   await expect(lastAssistant(page)).toContainText("Result: via-openai");
 });
 
+test("configure and chat with Kado Managed Free", async ({ page }) => {
+  await signUp(page);
+  await nav(page).getByRole("link", { name: "Settings" }).click();
+  const kado = page.getByRole("region", { name: "Kado" });
+  await expect(kado).toContainText("No API key");
+  await expect(kado.getByRole("switch", { name: "Use Kado", exact: true })).not.toBeChecked();
+  await kado.getByRole("button", { name: "Add key" }).click();
+  const key = kado.getByRole("form", { name: "Kado key" });
+  await expect(key).toContainText("kado.so");
+  await key.getByLabel("Kado API key").fill("kado_live_e2e_test");
+  await key.getByRole("button", { name: "Use a custom server address" }).click();
+  await key.getByLabel(/Kado server address/).fill(`http://127.0.0.1:${PORTS.llm}/v1`);
+  await key.getByRole("button", { name: "Save Kado key" }).click();
+  await expect(kado.getByRole("status")).toHaveText("Saved");
+  await expect(kado).toContainText("Your key is saved");
+  await expect(kado.getByRole("switch", { name: "Use Kado", exact: true })).toBeChecked();
+
+  await page.getByLabel("Default model", { exact: true }).selectOption("kado:kado");
+  await expect(page.getByRole("region", { name: "Models" }).getByRole("status")).toHaveText("Saved");
+  await shot(page, "12c-settings-kado");
+
+  await nav(page).getByRole("link", { name: "New chat" }).click();
+  await expect(page.getByLabel("Model", { exact: true })).toHaveValue("kado:kado");
+  await say(page, "run: echo via-kado");
+  await expect(lastAssistant(page)).toContainText("Result: via-kado");
+});
+
 test("only providers the server offers can be chosen", async ({ page }) => {
   await signUp(page);
   await nav(page).getByRole("link", { name: "Settings" }).click();

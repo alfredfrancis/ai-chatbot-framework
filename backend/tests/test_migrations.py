@@ -86,7 +86,9 @@ def test_a_database_from_before_migrations_is_adopted_and_upgraded(tmp_path):
         assert conn.execute(sa.text("SELECT title, parent_id FROM chats")).all() == [("Old chat", None)]
         assert conn.execute(sa.text("SELECT content FROM messages")).all() == [("hello",)]
         assert conn.execute(sa.text("SELECT model FROM tasks")).all() == [("",)]  # the user's default model
-        assert conn.execute(sa.text("SELECT org_id, role, disabled_at FROM users")).all() == [(1, "member", None)]
+        assert conn.execute(sa.text("SELECT org_id, role, disabled_at, admin_password_hash FROM users")).all() == [
+            (1, "member", None, None)
+        ]
         assert {"usage_events", "model_prices"} <= set(sa.inspect(conn).get_table_names())
         assert MigrationContext.configure(conn).get_current_revision() == _head()
     db.migrate(engine)  # running again changes nothing
@@ -131,7 +133,7 @@ def test_a_users_key_and_address_move_to_their_provider(tmp_path):
 
 
 @pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
-def test_0007_adds_the_organization_and_roles_and_keeps_every_row(dialect, tmp_path, request):
+def test_0008_adds_the_organization_and_roles_and_keeps_every_row(dialect, tmp_path, request):
     """Expand only: existing accounts join the one organization as members; with foreign keys on, nothing that
     references a user is lost (SQLite must not copy the users table); the previous release's inserts still work."""
     if dialect == "sqlite":
@@ -142,7 +144,7 @@ def test_0007_adds_the_organization_and_roles_and_keeps_every_row(dialect, tmp_p
     cfg = _config()
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn
-        command.upgrade(cfg, "0006")
+        command.upgrade(cfg, "0007")
         insert_user = sa.text(
             "INSERT INTO users (email, name, password_hash, created_at, llm_provider, llm_model, llm_effort, "
             "llm_connections, llm_models, mcp_config) VALUES (:e, '', 'x', '2026-01-01', '', '', '', '{}', '{}', '')"
@@ -156,7 +158,7 @@ def test_0007_adds_the_organization_and_roles_and_keeps_every_row(dialect, tmp_p
             ),
             {"u": uid},
         )
-        command.upgrade(cfg, "0007")
+        command.upgrade(cfg, "0008")
         assert conn.execute(sa.text("SELECT id, name, timezone FROM organizations")).all() == [(1, "", "UTC")]
         users = conn.execute(sa.text("SELECT org_id, role, disabled_at, must_change_password FROM users")).all()
         assert [tuple(u) for u in users] == [(1, "member", None, False)]
@@ -164,13 +166,13 @@ def test_0007_adds_the_organization_and_roles_and_keeps_every_row(dialect, tmp_p
         conn.execute(insert_user, {"e": "previous-release@b.c"})  # an insert naming none of the new columns
         role = conn.execute(sa.text("SELECT role FROM users WHERE email = 'previous-release@b.c'")).scalar()
         assert role == "member"
-        command.downgrade(cfg, "0006")
+        command.downgrade(cfg, "0007")
         assert conn.execute(sa.text("SELECT title FROM chats")).all() == [("kept",)]
     engine.dispose()
 
 
 @pytest.mark.parametrize("dialect", ["sqlite", "postgresql"])
-def test_0009_adds_invites_and_keeps_every_row(dialect, tmp_path, request):
+def test_0010_adds_invites_and_keeps_every_row(dialect, tmp_path, request):
     """Expand only: a new table, whose token hash is unique, and nothing else changes."""
     if dialect == "sqlite":
         engine = sa.create_engine(f"sqlite:///{tmp_path / 'invites.db'}")
@@ -184,7 +186,7 @@ def test_0009_adds_invites_and_keeps_every_row(dialect, tmp_path, request):
     )
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn
-        command.upgrade(cfg, "0008")
+        command.upgrade(cfg, "0009")
         conn.execute(
             sa.text(
                 "INSERT INTO users (email, name, password_hash, created_at, llm_provider, llm_model, llm_effort, "
@@ -192,7 +194,7 @@ def test_0009_adds_invites_and_keeps_every_row(dialect, tmp_path, request):
                 "'{}', '{}', '')"
             )
         )
-        command.upgrade(cfg, "0009")
+        command.upgrade(cfg, "0010")
         assert conn.execute(sa.text("SELECT email, role FROM users")).all() == [("old@b.c", "member")]
         conn.execute(insert_invite, {"h": "a" * 64})
         assert conn.execute(sa.text("SELECT org_id, accepted_at, revoked_at FROM invites")).all() == [(1, None, None)]
@@ -200,14 +202,14 @@ def test_0009_adds_invites_and_keeps_every_row(dialect, tmp_path, request):
         conn.execute(insert_invite, {"h": "a" * 64})
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn
-        command.downgrade(cfg, "0008")
+        command.downgrade(cfg, "0009")
         assert "invites" not in sa.inspect(conn).get_table_names()
         assert conn.execute(sa.text("SELECT email FROM users")).all() == [("old@b.c",)]
     engine.dispose()
 
 
-def test_0012_backfills_current_month_spend_months(tmp_path):
-    """0012 creates spend_months and backfills the current month's billed usage_events."""
+def test_0013_backfills_current_month_spend_months(tmp_path):
+    """0013 creates spend_months and backfills the current month's billed usage_events."""
     from datetime import UTC, datetime
 
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'spend.db'}")
@@ -216,7 +218,7 @@ def test_0012_backfills_current_month_spend_months(tmp_path):
     month_key = f"{now.year:04d}-{now.month:02d}"
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn
-        command.upgrade(cfg, "0011")
+        command.upgrade(cfg, "0012")
         conn.execute(
             sa.text(
                 "INSERT INTO usage_events (org_id, user_id, at, source, provider, model, input_tokens, "
@@ -229,7 +231,7 @@ def test_0012_backfills_current_month_spend_months(tmp_path):
             ),
             {"now": now},
         )
-        command.upgrade(cfg, "0012")
+        command.upgrade(cfg, "0013")
         rows = conn.execute(sa.text("SELECT user_id, month, org_id, cost_micros FROM spend_months")).all()
         assert [tuple(r) for r in rows] == [(10, month_key, 1, 1500)]
     engine.dispose()

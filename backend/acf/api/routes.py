@@ -52,8 +52,9 @@ from acf.auth import (
     delete_session,
     hash_password,
     normal_email,
+    request_token,
     require_role,
-    sign_out_everywhere,
+    set_password,
     signup_mode,
     signup_refusal,
     verify_password,
@@ -310,18 +311,17 @@ async def change_password(body: PasswordChange, request: Request, user: User = D
         with session_scope() as db:
             me = db.get(User, user.id)
             if not me.must_change_password and not verify_password(body.current_password, me.password_hash):
-                raise HTTPException(403, "Your current password is not right")
+                raise HTTPException(400, "Your current password is wrong")
             if verify_password(body.new_password, me.password_hash):
                 raise HTTPException(400, "Choose a password that is different from the one you have now")
-            me.password_hash = hash_password(body.new_password)
+            set_password(db, me, body.new_password, keep=request_token(request))
             me.must_change_password = False
-            sign_out_everywhere(db, me.id, keep=request.cookies.get(COOKIE))
             admin.revoke_token(db, me.id)
             return _user_dict(me)
 
     out = await anyio.to_thread.run_sync(change)
     await acp.sign_out(user.id)
-    return {"user": out}
+    return {"user": out, "ok": True}
 
 
 # ------------------------------------------------------------------ invite links (see acf.invites)
@@ -766,7 +766,7 @@ def get_settings(user: User = Depends(current_user)) -> dict:
     conns = models.connections(user)
     shown = [
         *dict.fromkeys(
-            [p for p in ("anthropic", "openai") if s.provider_allowed(p)]
+            [p for p in ("anthropic", "openai", "kado") if s.provider_allowed(p)]
             + [s.llm_provider]
             + [p for p in conns if s.provider_allowed(p)]
         )

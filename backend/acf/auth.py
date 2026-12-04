@@ -100,7 +100,7 @@ def signup_refusal(db: Session, email: str) -> str | None:
 
 
 def ensure_org(db: Session) -> None:
-    """The one organization row. Migration 0007 makes it; a schema built without migrations (create_all) has none."""
+    """The one organization row. Migration 0008 makes it; a schema built without migrations (create_all) has none."""
     if db.get(Organization, ORG_ID) is None:
         db.add(Organization(id=ORG_ID))
         db.flush()
@@ -118,10 +118,21 @@ def _make_owner(db: Session, user: User) -> None:
     user.role = "owner"
 
 
+def set_password(db: Session, user: User, password: str, keep: str | None = None) -> None:
+    """Replace the user's password and sign out every session made with the old one, except `keep` (a token)."""
+    user.password_hash = hash_password(password)
+    sessions = db.query(AuthSession).filter(AuthSession.user_id == user.id)
+    if keep:
+        sessions = sessions.filter(AuthSession.token_hash != _token_hash(keep))
+    sessions.delete(synchronize_session=False)
+
+
 def ensure_admin(db: Session) -> User | None:
-    """At startup: the organization row, and its first owner. ACF_ADMIN_* (if set) is the main account: it is
-    created, or its password reset to match, and it is always an active owner (the way back in for whoever runs
-    the server). Without it, when no active owner is left, the oldest active account becomes the owner."""
+    """At startup: the organization row and main/first owner.
+
+    A password changed in the app stays until ACF_ADMIN_PASSWORD itself changes: `admin_password_hash` records
+    the value last applied, so a restart doesn't undo it, and a new value is still the way back in.
+    """
     ensure_org(db)
     s = config.settings
     if not s.admin_email:
@@ -139,14 +150,17 @@ def ensure_admin(db: Session) -> User | None:
             name=s.admin_name or s.admin_email.split("@")[0],
             password_hash=hash_password(s.admin_password),
         )
+        user.admin_password_hash = user.password_hash
         db.add(user)
         db.flush()
         workspace.workspace_dir(user.id)
         skills.seed(user.id)
-    elif not verify_password(s.admin_password, user.password_hash):
-        user.password_hash = hash_password(s.admin_password)
-        user.must_change_password = False
-        db.query(AuthSession).filter_by(user_id=user.id).delete()  # sign out sessions made with the old password
+    elif not (user.admin_password_hash and verify_password(s.admin_password, user.admin_password_hash)):
+        # A new ACF_ADMIN_PASSWORD, or one never recorded (accounts from before admin_password_hash).
+        if not verify_password(s.admin_password, user.password_hash):
+            set_password(db, user, s.admin_password)
+            user.must_change_password = False
+        user.admin_password_hash = user.password_hash
     if user.role != "owner":
         _make_owner(db, user)
     if user.disabled_at is not None:
@@ -243,12 +257,18 @@ def seen(user: User) -> None:
 PASSWORD_PATHS = {"/api/auth/me", "/api/auth/password"}
 
 
-def current_user(request: Request, db: Session = Depends(get_db, scope="function")) -> User:
+def request_token(request: Request) -> str | None:
+    """The session token a request carries: the cookie, or a bearer token."""
     token = request.cookies.get(COOKIE)
     if not token:
         auth = request.headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
             token = auth[7:]
+    return token or None
+
+
+def current_user(request: Request, db: Session = Depends(get_db, scope="function")) -> User:
+    token = request_token(request)
     if not token:
         raise HTTPException(401, "Not signed in")
     user = user_for_session(db, token)

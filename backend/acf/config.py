@@ -11,7 +11,24 @@ def _env(name: str, default: str = "") -> str:
     return os.environ.get(f"ACF_{name}", default)
 
 
-DEFAULT_PROVIDERS = "anthropic,openai,google_genai,mistralai,groq,deepseek,xai,fireworks,together,perplexity"
+DEFAULT_PROVIDERS = "anthropic,openai,kado,google_genai,mistralai,groq,deepseek,xai,fireworks,together,perplexity"
+
+
+def _default_api_key() -> str:
+    if k := _env("LLM_API_KEY"):
+        return k
+    provider = _env("LLM_PROVIDER", "anthropic")
+    env_by_provider = {
+        "anthropic": "ANTHROPIC_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "kado": "KADO_API_KEY",
+    }
+    if env_name := env_by_provider.get(provider):
+        if k := os.environ.get(env_name, ""):
+            return k
+    if provider == "kado":
+        return ""
+    return os.environ.get("ANTHROPIC_API_KEY", "") or os.environ.get("OPENAI_API_KEY", "")
 
 
 @dataclass
@@ -59,11 +76,7 @@ class Settings:
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "anthropic"))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", ""))
     llm_base_url: str = field(default_factory=lambda: _env("LLM_BASE_URL", ""))
-    llm_api_key: str = field(
-        default_factory=lambda: (
-            _env("LLM_API_KEY") or os.environ.get("ANTHROPIC_API_KEY", "") or os.environ.get("OPENAI_API_KEY", "")
-        )
-    )
+    llm_api_key: str = field(default_factory=_default_api_key)
     # Providers users may pick in Settings (comma-separated LangChain ids; "*" = any). The default lists
     # providers that take an API key, so a user can't make the server use credentials from its environment
     # (e.g. bedrock with the machine's cloud role). The server's own provider is always allowed.

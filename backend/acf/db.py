@@ -82,6 +82,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(200), default="")
     password_hash: Mapped[str] = mapped_column(String(300))
+    # The main account only: a hash of the ACF_ADMIN_PASSWORD last applied (see acf.auth.ensure_admin).
+    admin_password_hash: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     # Nullable so the previous release, which doesn't set it, keeps working in a rolling deploy: null is the one org.
     org_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), nullable=True, default=ORG_ID)

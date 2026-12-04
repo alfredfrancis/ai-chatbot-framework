@@ -35,8 +35,9 @@ their own locked-down sandbox.
 
 ## Features
 
-- **Any model.** Claude by default; OpenAI, Ollama, OpenRouter, vLLM, LiteLLM or any other
-  [LangChain](https://python.langchain.com) chat provider. Users can bring their own key.
+- **Any model.** Claude by default; OpenAI, [Kado](https://kado.so/docs) (Managed Free), Ollama,
+  OpenRouter, vLLM, LiteLLM or any other [LangChain](https://python.langchain.com) chat provider. Users can
+  bring their own key.
 - **A private computer per user.** One Docker sandbox with a persistent `/workspace`, resource limits and
   no Linux capabilities. Commands and local MCP servers run there.
 - **A small, fast agent loop.** Four tools (`read`, `write`, `edit`, `bash`), parallel tool calls,
@@ -135,7 +136,8 @@ docker compose up -d        # or: make up
 **Your account.** Set `ACF_ADMIN_EMAIL` and `ACF_ADMIN_PASSWORD` in `.env` to create your account at
 startup; sign-ups are then closed unless `ACF_ALLOW_SIGNUP=true`. Without them, open
 `https://<ACF_DOMAIN>`, create the first account, then set `ACF_ALLOW_SIGNUP=false`. Then invite people, or
-let your colleagues sign up with the company's email domain (see [Joining](#joining)).
+let your colleagues sign up with the company's email domain (see [Joining](#joining)). Anyone can change
+their password in **Settings → Account**; that signs out their other browsers and devices.
 
 **HTTPS.** [Caddy](https://caddyserver.com) gets and renews the certificate; ports 80 and 443 must be open.
 To use other host ports, set `ACF_HTTP_PORT` / `ACF_HTTPS_PORT` (e.g. `127.0.0.1:8088` behind a tunnel or
@@ -309,12 +311,12 @@ Each chat can switch model and effort from its message box.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ACF_LLM_PROVIDER` | `anthropic` | Any LangChain provider id: `anthropic`, `openai`, `ollama`, `google_genai`, … |
+| `ACF_LLM_PROVIDER` | `anthropic` | Any LangChain provider id (`anthropic`, `openai`, `ollama`, `google_genai`, …) or `kado` (Managed Free) |
 | `ACF_LLM_PROVIDERS` | providers that take an API key | Providers users may choose (comma-separated, `*` = any). The server's own is always allowed |
-| `ACF_LLM_MODEL` | `claude-opus-5-5` / `gpt-4.1-mini` | Default model |
+| `ACF_LLM_MODEL` | `claude-opus-5-5` / `gpt-4.1-mini` / `kado` | Default model |
 | `ACF_MODELS_FILE` | built-in list | JSON list of the models users can pick, with their effort levels, default effort and token window (see below) |
 | `ACF_CUSTOM_MODELS` | `true` | Users may add models of their own; `false` limits everyone to the models list |
-| `ACF_LLM_API_KEY` | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | Server-wide key, used by every user without their own. Only sent to the server's provider and `ACF_LLM_BASE_URL` |
+| `ACF_LLM_API_KEY` | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `KADO_API_KEY` | Server-wide key, used by every user without their own. Only sent to the server's provider and `ACF_LLM_BASE_URL` |
 | `ACF_LLM_STREAM_USAGE` | `true` | Ask `openai` servers for token counts at the end of a stream (`stream_options`). Set `false` for an OpenAI-compatible server that rejects it; its calls are then recorded with estimated tokens |
 | `ACF_SECRET_KEY` | generated in `ACF_DATA_DIR/secret.key` | Encrypts API keys, MCP configs and OAuth tokens in the database. Required by the production stack |
 | `ACF_LLM_BASE_URL` | provider default | e.g. `http://localhost:11434/v1` with `openai` for Ollama |
@@ -330,7 +332,7 @@ Each chat can switch model and effort from its message box.
 | `ACF_DB_URL` | SQLite in `ACF_DATA_DIR` | Database. The Docker stacks use PostgreSQL (`postgresql://user:pass@host/db`) |
 | `ACF_MIGRATE_ON_START` | `true` | Each app process brings the database schema up to date as it starts. `false`: run `acf-migrate` first (a Kubernetes Job, say), and a process that finds an older schema exits with an error naming it |
 | `ACF_DATA_DIR` | `./data` | Workspaces (and the SQLite file when no `ACF_DB_URL` is set) |
-| `ACF_ADMIN_EMAIL` / `ACF_ADMIN_PASSWORD` | – | Main account, created at startup as an active owner (reactivated and made owner again if it was changed); its password is reset to this value (and its sessions signed out) when it changes. Without it, the first account is the owner |
+| `ACF_ADMIN_EMAIL` / `ACF_ADMIN_PASSWORD` | – | Main account, created at startup as an active owner (reactivated and made owner again if it was changed). When `ACF_ADMIN_PASSWORD` changes, its password is reset to this value (and its sessions signed out); a password changed in Settings stays until then. Without it, the first account is the owner |
 | `ACF_ADMIN_NAME` | email name | Display name for the main account |
 | `ACF_ALLOW_SIGNUP` | `true`, `false` if `ACF_ADMIN_EMAIL` is set | Open sign-ups, limited to the email domains admins list under **Admin → Sign-in** (see [Joining](#joining)). When `false`, people join by invite only; the first account can still be created on an empty server |
 | `ACF_PUBLIC_URL` | `http://localhost:8000` | The address people open, e.g. `https://acf.example.com`. Invite links, confirmation links and OAuth redirects are built on it |
@@ -394,7 +396,7 @@ CIDRs). Invites, revokes, accepted invites and changes to the domains are in the
 ### Models
 
 The models users can pick come from a built-in list (Claude Opus/Sonnet/Haiku/Fable, GPT-5, GPT-5 mini,
-GPT-4.1 mini), or from `ACF_MODELS_FILE`, which replaces it:
+GPT-4.1 mini, Kado), or from `ACF_MODELS_FILE`, which replaces it:
 
 ```json
 [
