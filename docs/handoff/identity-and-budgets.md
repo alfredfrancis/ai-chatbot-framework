@@ -61,19 +61,17 @@ What the I1 audit fixes in 022b2d3 changed:
   as non-root with Docker:
   - SQLite: 505 passed, 77 skipped
   - PostgreSQL 16: 509 passed, 73 skipped
-- **108c3f6** has **e2e red**. `e2e/artifacts.spec.ts:4` failed twice, then retried. The message with an
-  attached file never starts a run, so `lastAssistant` never shows "Echo: Summarise this". The commit only
-  changes `.gitignore` and removes the `.venv` link, and the same test passed on 48fa681. The job was re-run
-  once on 2026-12-04.
-  - If it fails again, look for a race between the attachment flow and B2's composer changes:
-    `BudgetNote` above the message box, and the `/budget/me` refresh.
-  - `chat.spec.ts:84` (stop while streaming) was flaky in the same run.
+- **108c3f6** passed all CI checks on a re-run. The first run failed `e2e/artifacts.spec.ts:4` twice: a
+  message with an attached file never started a run, so `lastAssistant` never showed "Echo: Summarise this".
+  `chat.spec.ts:84` (stop while streaming) was flaky in the same run. Treat the artifacts test as
+  intermittent. If it fails again, look for a race between the attachment flow and B2's composer changes:
+  `BudgetNote` above the message box, and the `/budget/me` refresh.
 
 ## Pending work, in order
 
-### 1. Get e2e green on the PR head
+### 1. Find the intermittent artifacts e2e failure
 
-See the verification state above.
+See the verification state above. It passed on the re-run, so this is lower priority.
 
 ### 2. Fix the I2 audit findings
 
