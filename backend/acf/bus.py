@@ -26,7 +26,7 @@ import json
 import logging
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -122,7 +122,9 @@ class LocalBus:
         self._jobs: dict[str, int] = {}
         self._used: dict[int, float] = {}
         self._seen: dict[str, tuple[float, float]] = {}  # name -> (first seen, forget after), monotonic seconds
-        self._hits: dict[str, tuple[int, float]] = {}  # name -> (count, window ends), monotonic seconds
+        # name -> (count, window ends), monotonic seconds. Ordered: a plain dict slows down on each oldest-first
+        # delete (iterating skips the deleted slots), and the eviction below deletes oldest-first on every hit.
+        self._hits: OrderedDict[str, tuple[int, float]] = OrderedDict()
         self._hits_swept = 0.0
 
     async def start(self) -> None:
@@ -260,11 +262,8 @@ class LocalBus:
         hits = self._hits  # in the order their windows started, so the oldest are first
         if now - self._hits_swept >= 1:  # drop windows that are over, at most once a second, oldest first
             self._hits_swept = now
-            while hits:
-                first = next(iter(hits))
-                if hits[first][1] > now:
-                    break
-                del hits[first]
+            while hits and hits[next(iter(hits))][1] <= now:
+                hits.popitem(last=False)
         count, ends = hits.get(name, (0, 0.0))
         if ends <= now:
             hits.pop(name, None)
@@ -272,7 +271,7 @@ class LocalBus:
         if add:
             hits[name] = (count + add, ends)
             if len(hits) > HITS_MAX:  # many clients at once: forget the oldest window
-                del hits[next(iter(hits))]
+                hits.popitem(last=False)
         return count + add
 
 
