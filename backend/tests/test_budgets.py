@@ -359,17 +359,25 @@ async def test_sub_agent_rechecks_budget_before_every_step(client, user, org, mo
     assert turn.stop_reason == "refusal"
 
 
+async def _until(pred, timeout: float = 10) -> None:
+    for _ in range(int(timeout / 0.01)):
+        if pred():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("timed out")
+
+
 async def test_steering_while_blocked_is_saved_without_a_model_call(client, user, org):
     org(default=1)
     chat_id = await new_chat(client)
     before = model_calls()
     async with acp_connect(client) as acp:
-        task = asyncio.create_task(prompt(acp, chat_id, "slow: 0.4 first"))
-        await asyncio.sleep(0.1)  # call 1 is in progress (not answering yet); steering restarts _think
+        task = asyncio.create_task(prompt(acp, chat_id, "slow: 2 first"))
+        await _until(lambda: model_calls() == before + 1)  # call 1 sent, not answering yet
+        spend(user["id"], DOLLAR)  # blocked from here: the restart that steering causes must not call the model
         await acp.request(
             "session/prompt", {"sessionId": str(chat_id), "prompt": [{"type": "text", "text": "steered"}]}
         )
-        spend(user["id"], DOLLAR)  # now blocked before the restarted call can start
         turn = await task
     assert turn.stop_reason == "refusal"
     assert model_calls() == before + 1
@@ -381,7 +389,13 @@ async def test_trailing_refused_turn_keeps_earlier_answer(client, user, org):
     chat_id = await new_chat(client)
     async with acp_connect(client) as acp:
         task = asyncio.create_task(prompt(acp, chat_id, "slow: 0.3 first"))
-        await asyncio.sleep(0.35)  # wait until first call is answering, then spend budget and send second message
+        await acp.wait_for(  # call 1 is answering: the next message waits for it instead of restarting it
+            lambda n: (
+                n.get("method") == "session/update"
+                and n["params"]["sessionId"] == str(chat_id)
+                and n["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+            )
+        )
         spend(user["id"], 10 * DOLLAR)
         await acp.request("session/prompt", {"sessionId": str(chat_id), "prompt": [{"type": "text", "text": "second"}]})
         turn = await task
