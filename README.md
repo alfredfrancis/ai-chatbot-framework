@@ -127,7 +127,8 @@ docker compose up -d        # or: make up
 
 **Your account.** Set `ACF_ADMIN_EMAIL` and `ACF_ADMIN_PASSWORD` in `.env` to create your account at
 startup; sign-ups are then closed unless `ACF_ALLOW_SIGNUP=true`. Without them, open
-`https://<ACF_DOMAIN>`, create the first account, then set `ACF_ALLOW_SIGNUP=false`.
+`https://<ACF_DOMAIN>`, create the first account, then set `ACF_ALLOW_SIGNUP=false`. Anyone can change
+their password in **Settings → Account**; that signs out their other browsers and devices.
 
 **HTTPS.** [Caddy](https://caddyserver.com) gets and renews the certificate; ports 80 and 443 must be open.
 To use other host ports, set `ACF_HTTP_PORT` / `ACF_HTTPS_PORT` (e.g. `127.0.0.1:8088` behind a tunnel or
@@ -321,7 +322,7 @@ Each chat can switch model and effort from its message box.
 | `ACF_DB_URL` | SQLite in `ACF_DATA_DIR` | Database. The Docker stacks use PostgreSQL (`postgresql://user:pass@host/db`) |
 | `ACF_MIGRATE_ON_START` | `true` | Each app process brings the database schema up to date as it starts. `false`: run `acf-migrate` first (a Kubernetes Job, say), and a process that finds an older schema exits with an error naming it |
 | `ACF_DATA_DIR` | `./data` | Workspaces (and the SQLite file when no `ACF_DB_URL` is set) |
-| `ACF_ADMIN_EMAIL` / `ACF_ADMIN_PASSWORD` | – | Main account, created at startup; its password is reset to this value (and its sessions signed out) when it changes |
+| `ACF_ADMIN_EMAIL` / `ACF_ADMIN_PASSWORD` | – | Main account, created at startup. When `ACF_ADMIN_PASSWORD` changes, the account's password is reset to it (and its sessions signed out); a password changed in Settings stays until then |
 | `ACF_ADMIN_NAME` | email name | Display name for the main account |
 | `ACF_ALLOW_SIGNUP` | `true`, `false` if `ACF_ADMIN_EMAIL` is set | Open sign-ups. When `false`, the first account can still be created on an empty server |
 | `ACF_COOKIE_SECURE` | `false` | `true` behind HTTPS |

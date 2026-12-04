@@ -59,6 +59,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(200), default="")
     password_hash: Mapped[str] = mapped_column(String(300))
+    # The main account only: a hash of the ACF_ADMIN_PASSWORD last applied (see acf.auth.ensure_admin).
+    admin_password_hash: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     # Per-user model settings (see acf.models); empty values fall back to server defaults.
     # The default model: provider + model id (empty model = the server's default model).

@@ -32,8 +32,21 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(digest.hex(), digest_hex)
 
 
+def set_password(db: Session, user: User, password: str, keep: str | None = None) -> None:
+    """Replace the user's password and sign out every session made with the old one, except `keep` (a token)."""
+    user.password_hash = hash_password(password)
+    sessions = db.query(AuthSession).filter(AuthSession.user_id == user.id)
+    if keep:
+        sessions = sessions.filter(AuthSession.token_hash != _token_hash(keep))
+    sessions.delete(synchronize_session=False)
+
+
 def ensure_admin(db: Session) -> User | None:
-    """Create the main account from ACF_ADMIN_* (if set), or reset its password to match."""
+    """Create the main account from ACF_ADMIN_* (if set), or reset its password when ACF_ADMIN_PASSWORD changes.
+
+    A password changed in the app stays until ACF_ADMIN_PASSWORD itself changes: `admin_password_hash` records
+    the value last applied, so a restart doesn't undo it, and a new value is still the way back in.
+    """
     s = config.settings
     if not s.admin_email:
         return None
@@ -46,13 +59,16 @@ def ensure_admin(db: Session) -> User | None:
             name=s.admin_name or s.admin_email.split("@")[0],
             password_hash=hash_password(s.admin_password),
         )
+        user.admin_password_hash = user.password_hash
         db.add(user)
         db.flush()
         workspace.workspace_dir(user.id)
         skills.seed(user.id)
-    elif not verify_password(s.admin_password, user.password_hash):
-        user.password_hash = hash_password(s.admin_password)
-        db.query(AuthSession).filter_by(user_id=user.id).delete()  # sign out sessions made with the old password
+    elif not (user.admin_password_hash and verify_password(s.admin_password, user.admin_password_hash)):
+        # A new ACF_ADMIN_PASSWORD, or one never recorded (accounts from before admin_password_hash).
+        if not verify_password(s.admin_password, user.password_hash):
+            set_password(db, user, s.admin_password)
+        user.admin_password_hash = user.password_hash
     return user
 
 
@@ -109,12 +125,18 @@ def user_for_acp_token(db: Session, token: str) -> User | None:
     return db.get(User, row.user_id)
 
 
-def current_user(request: Request, db: Session = Depends(get_db, scope="function")) -> User:
+def request_token(request: Request) -> str | None:
+    """The session token a request carries: the cookie, or a bearer token."""
     token = request.cookies.get(COOKIE)
     if not token:
         auth = request.headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
             token = auth[7:]
+    return token or None
+
+
+def current_user(request: Request, db: Session = Depends(get_db, scope="function")) -> User:
+    token = request_token(request)
     if not token:
         raise HTTPException(401, "Not signed in")
     user = user_for_session(db, token)
