@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { api, ApiError, dayName, dollars, ROLES, toDollars, toMicros, type AdminEvent, type BudgetSettings, type Invite, type Page, type Person, type Role, type SigninSettings } from "../api";
+import { api, ApiError, dayName, dollars, ROLES, toDollars, toMicros, type AdminEvent, type AdminUsage, type BudgetRequest, type BudgetSettings, type Invite, type ModelPriceRow, type Page, type Person, type Role, type SigninSettings } from "../api";
 import { Dialog } from "../components/Dialog";
 import { IconDownload, IconPlus } from "../components/icons";
 import { Toggle } from "../components/Toggle";
@@ -31,6 +31,7 @@ function AdminTabs() {
     <nav className="seg admin-tabs" aria-label="Admin">
       <NavLink to="/admin/people" className={tab}>People</NavLink>
       <NavLink to="/admin/budgets" className={tab}>Budgets</NavLink>
+      <NavLink to="/admin/usage" className={tab}>Usage</NavLink>
       <NavLink to="/admin/sign-in" className={tab}>Sign-in</NavLink>
       <NavLink to="/admin/log" className={tab}>Admin log</NavLink>
     </nav>
@@ -88,12 +89,12 @@ function amount(text: string, max: number): number | null | string {
 }
 
 /** A dollars field: "$" before the number, typed as text so "12.50" stays as written. */
-function MoneyInput({ id, value, onChange, placeholder }: { id: string; value: string; onChange: (v: string) => void; placeholder: string }) {
+function MoneyInput({ id, value, onChange, placeholder, disabled }: { id: string; value: string; onChange: (v: string) => void; placeholder: string; disabled?: boolean }) {
   return (
     <span className="money">
       <span className="unit" aria-hidden="true">$</span>
       <input id={id} className="input" inputMode="decimal" autoComplete="off" maxLength={20} value={value} placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)} />
+        disabled={disabled} onChange={(e) => onChange(e.target.value)} />
     </span>
   );
 }
@@ -290,7 +291,11 @@ export function PeoplePage() {
             <label htmlFor="person-budget">Budget per month</label>
             <MoneyInput id="person-budget" value={typed} onChange={setTyped} placeholder="Company default" />
             <span className={typeof budgetValue === "string" ? "hint error" : "hint"} role={typeof budgetValue === "string" ? "alert" : undefined}>
-              {typeof budgetValue === "string" ? budgetValue : "Leave empty to use the company's default."}
+              {typeof budgetValue === "string"
+                ? budgetValue
+                : page?.budgets_on === false
+                  ? "Budgets are off right now, so a personal budget won't take effect until an owner sets a company budget or limit."
+                  : "Leave empty to use the company's default."}
             </span>
           </div>
         </Dialog>
@@ -315,10 +320,17 @@ const ACTION: Record<string, (d: Record<string, unknown>) => string> = {
   budget_changed: (d) => (money(d.to) ? `Set the monthly budget to ${money(d.to)}` : "Set the monthly budget to the company's default"),
   budgets_changed: (d) => {
     const to = (d.to ?? {}) as { default_budget_micros?: number | null; company_cap_micros?: number | null; allow_user_keys?: boolean };
-    if (to.default_budget_micros == null) return "Turned budgets off";
+    if (to.default_budget_micros == null && to.company_cap_micros == null) return "Turned budgets off";
+    const def = money(to.default_budget_micros);
     const cap = money(to.company_cap_micros);
-    return `Set budgets: ${money(to.default_budget_micros)} per person${cap ? `, ${cap} for the company` : ""}${to.allow_user_keys ? ", own keys allowed" : ""}`;
+    const parts = [def ? `${def} per person` : null, cap ? `${cap} for the company` : null, to.allow_user_keys ? "own keys allowed" : null].filter(Boolean);
+    return `Set budgets: ${parts.join(", ")}`;
   },
+  budget_requested: (d) => `Asked for ${money(d.amount_micros) ?? "more"} budget${d.reason ? ` (${d.reason})` : ""}`,
+  budget_approved: (d) => `${d.by === "auto" ? "Auto-approved" : "Approved"} ${money(d.amount_micros) ?? ""} extra budget`,
+  budget_declined: (d) => `Declined ${money(d.amount_micros) ?? ""} budget request`,
+  price_changed: (d) => `Updated prices for ${String(d.model ?? "a model")}`,
+  price_reset: (d) => `Reset prices for ${String(d.model ?? "a model")} to default`,
   deactivated: () => "Deactivated the account",
   reactivated: () => "Reactivated the account",
   password_reset: () => "Reset the password",
@@ -328,45 +340,76 @@ const ACTION: Record<string, (d: Record<string, unknown>) => string> = {
   invite_revoked: (d) => (d.reason ? "Replaced the invite with a new one" : "Revoked the invite"),
   invite_accepted: () => "Joined with an invite",
   signup_domains_changed: (d) => (d.to ? `Limited sign-ups to ${d.to}` : "Opened sign-ups to any email address"),
+  sso_changed: (d) => (d.enabled ? `Configured SSO (${d.issuer})${d.sso_only ? ", SSO only" : ""}` : "Turned SSO off"),
+  sso_joined: () => "Joined with SSO",
+  sso_linked: () => "Linked account to SSO",
 };
 
 export function BudgetsPage() {
+  const { user: me, refresh } = useApp();
+  const isOwner = me.role === "owner";
   const [b, setB] = useState<BudgetSettings | null>(null);
+  const [requests, setRequests] = useState<BudgetRequest[]>([]);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
+  const [reqMsg, setReqMsg] = useState("");
   const [perPerson, setPerPerson] = useState("");
   const [cap, setCap] = useState("");
+  const [autoApprove, setAutoApprove] = useState("");
   const [ownKeys, setOwnKeys] = useState(false);
   const show = (x: BudgetSettings) => {
     setB(x);
     setPerPerson(toDollars(x.default_budget_micros));
     setCap(toDollars(x.company_cap_micros));
+    setAutoApprove(toDollars(x.auto_approve_micros));
     setOwnKeys(x.allow_user_keys);
   };
-  useEffect(() => {
-    api.get<BudgetSettings>("/admin/budgets").then(show)
-      .catch((e) => { if (e instanceof ApiError && e.status === 403) setForbidden(true); else setError(e.message); });
+  const loadRequests = useCallback(() => {
+    api.get<{ requests: BudgetRequest[] }>("/admin/budget-requests").then((r) => setRequests(r.requests)).catch(() => {});
   }, []);
+  useEffect(() => {
+    api.get<BudgetSettings>("/admin/budgets").then((x) => { show(x); loadRequests(); })
+      .catch((e) => { if (e instanceof ApiError && e.status === 403) setForbidden(true); else setError(e.message); });
+  }, [loadRequests]);
   const lead = "What each person may spend on AI in a month, paid by the company.";
   if (forbidden) return <AdminFrame title="Budgets" lead={lead}><NotAllowed /></AdminFrame>;
   if (!b) return <AdminFrame title="Budgets" lead={lead}>{error && <div className="banner" role="alert">{error}</div>}</AdminFrame>;
 
   const each = amount(perPerson, b.max_micros);
   const all = amount(cap, b.max_micros);
-  const on = each !== null;
+  const auto = amount(autoApprove, b.max_micros);
+  const on = each !== null || all !== null;
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setError(""); setMsg("");
-    const wrong = [each, all].find((x) => typeof x === "string");
+    const wrong = [each, all, auto].find((x) => typeof x === "string");
     if (typeof wrong === "string") { setError(wrong); return; }
     try {
-      show(await api.put<BudgetSettings>("/admin/budgets", { default_budget_micros: each, company_cap_micros: all, allow_user_keys: ownKeys }));
-      setMsg(each === null ? "Budgets are off." : "Budgets saved.");
+      show(await api.put<BudgetSettings>("/admin/budgets", {
+        default_budget_micros: each,
+        company_cap_micros: all,
+        allow_user_keys: ownKeys,
+        auto_approve_micros: auto,
+      }));
+      setMsg(each === null && all === null ? "Budgets are off." : "Budgets saved.");
     } catch (err) {
       setError((err as Error).message);
     }
   };
+  const decide = async (req: BudgetRequest, approve: boolean) => {
+    setError(""); setReqMsg("");
+    try {
+      await api.post(`/admin/budget-requests/${req.id}/${approve ? "approve" : "decline"}`, {});
+      setReqMsg(`${approve ? "Approved" : "Declined"} ${req.user_name}'s request for ${dollars(req.amount_micros)}.`);
+      loadRequests();
+      refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  const pending = requests.filter((r) => r.status === "pending");
+  const decided = requests.filter((r) => r.status !== "pending");
   return (
     <AdminFrame title="Budgets" lead={lead}>
       <p className="hint" data-testid="company-spend">
@@ -375,16 +418,22 @@ export function BudgetsPage() {
       <form className="stack budgets" aria-label="Budgets" onSubmit={save}>
         <div className="field">
           <label htmlFor="default-budget">Monthly budget per person</label>
-          <MoneyInput id="default-budget" value={perPerson} onChange={setPerPerson} placeholder="No budgets" />
+          <MoneyInput id="default-budget" value={perPerson} onChange={setPerPerson} placeholder="No limit" disabled={!isOwner} />
           <span className="hint">
-            {on ? "At 80% people see a warning. At 100% new work stops until the month resets. Give someone their own budget on the People page."
-              : "Empty: budgets are off, with no limit on what anyone spends."}
+            {each !== null ? "At 80% people see a warning. At 100% new work stops until the month resets. Give someone their own budget on the People page."
+              : all !== null ? "Empty: no default limit per person (only the company limit and any personal budgets apply)."
+                : "Empty: budgets are off, with no limit on what anyone spends."}
           </span>
         </div>
         <div className="field">
           <label htmlFor="company-cap">Company limit per month <span className="hint">(optional)</span></label>
-          <MoneyInput id="company-cap" value={cap} onChange={setCap} placeholder="No limit" />
+          <MoneyInput id="company-cap" value={cap} onChange={setCap} placeholder="No limit" disabled={!isOwner} />
           <span className="hint">When everyone together reaches it, new work stops for everyone until the month resets.</span>
+        </div>
+        <div className="field">
+          <label htmlFor="auto-approve">Auto-approve requests up to <span className="hint">(optional, per person per month)</span></label>
+          <MoneyInput id="auto-approve" value={autoApprove} onChange={setAutoApprove} placeholder="Manual approval" disabled={!isOwner} />
+          <span className="hint">Requests up to this total per person in a month are approved at once; larger ones wait for an admin.</span>
         </div>
         {on && (
           <div className="list">
@@ -393,16 +442,77 @@ export function BudgetsPage() {
                 <label className="title" htmlFor="own-keys">People can use their own API keys</label>
                 <div className="meta">The company doesn't pay for those calls, so the budget neither counts nor stops them.</div>
               </div>
-              <Toggle id="own-keys" checked={ownKeys} onChange={setOwnKeys} label="People can use their own API keys" />
+              <Toggle id="own-keys" checked={ownKeys} onChange={setOwnKeys} disabled={!isOwner} label="People can use their own API keys" />
             </div>
           </div>
         )}
         {error && <div className="banner" role="alert">{error}</div>}
         <div className="row-flex wrap">
-          <button type="submit" className="btn primary">Save budgets</button>
+          {isOwner
+            ? <button type="submit" className="btn primary">Save budgets</button>
+            : <span className="hint">Only an owner can change the company's budget policy.</span>}
           <span className="hint" role="status">{msg}</span>
         </div>
       </form>
+
+      <section className="stack" aria-labelledby="budget-requests-title" style={{ marginTop: 24 }}>
+        <div className="row-flex between wrap">
+          <h2 id="budget-requests-title">Budget requests</h2>
+          <span className="hint" role="status">{reqMsg}</span>
+        </div>
+        {pending.length === 0 ? (
+          <p className="hint">No pending requests.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table people" aria-label="Pending budget requests">
+              <thead>
+                <tr><th scope="col">Person</th><th scope="col">Requested</th><th scope="col">Reason</th><th scope="col">This month</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+              </thead>
+              <tbody>
+                {pending.map((r) => (
+                  <tr key={r.id} aria-label={`Request from ${r.user_name}`}>
+                    <td className="person"><span className="title">{r.user_name}</span><span className="meta">{r.user_email}</span></td>
+                    <td className="spend">+{dollars(r.amount_micros)}</td>
+                    <td>{r.reason || <span className="hint">No reason given</span>}</td>
+                    <td className="spend">
+                      {dollars(r.spent_micros ?? 0)}{r.allowance_micros != null && <span className="of"> of {dollars(r.allowance_micros)}</span>}
+                    </td>
+                    <td className="actions">
+                      <span className="row-flex">
+                        <button type="button" className="btn sm primary" onClick={() => decide(r, true)} aria-label={`Approve ${r.user_name}`}>Approve</button>
+                        <button type="button" className="btn sm" onClick={() => decide(r, false)} aria-label={`Decline ${r.user_name}`}>Decline</button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {decided.length > 0 && (
+          <div className="table-wrap">
+            <table className="table people" aria-label="Recent budget decisions">
+              <thead>
+                <tr><th scope="col">Person</th><th scope="col">Amount</th><th scope="col">Outcome</th><th scope="col">By</th></tr>
+              </thead>
+              <tbody>
+                {decided.map((r) => (
+                  <tr key={r.id}>
+                    <td className="person"><span className="title">{r.user_name}</span><span className="meta">{r.month}</span></td>
+                    <td className="spend">+{dollars(r.amount_micros)}</td>
+                    <td className="status">
+                      <span className={`badge ${r.status === "approved" ? "success" : "warning"}`}>
+                        {r.auto_approved ? "Auto-approved" : r.status === "approved" ? "Approved" : "Declined"}
+                      </span>
+                    </td>
+                    <td className="meta">{r.decided_by ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </AdminFrame>
   );
 }
@@ -564,41 +674,105 @@ function PendingInvites({ invites, onRevoke }: { invites: Invite[]; onRevoke: (i
   );
 }
 
-const SIGNUP: Record<SigninSettings["signup"], string> = {
-  open: "Anyone who can open AI Chatbot Framework can create an account. List your company's email domains to limit sign-ups to your colleagues.",
-  domains: "People with an email address at one of these domains can create an account. Everyone else needs an invite.",
-  closed: "Sign-ups are turned off on this server (ACF_ALLOW_SIGNUP=false), so people join by invite only. The domains below apply once sign-ups are on.",
-};
+function signupDescription(s: SigninSettings) {
+  if (s.sso.sso_only) {
+    return "Single sign-on only. Everyone signs in with SSO (owners keep password sign-in as a backup).";
+  }
+  if (s.signup === "open") {
+    return "Anyone who can open AI Chatbot Framework can create an account. List your company's email domains to limit sign-ups to your colleagues.";
+  }
+  if (s.signup === "domains") {
+    return "People with an email address at one of these domains can create an account after confirming it by email. Everyone else needs an invite.";
+  }
+  if (!s.allow_signup) {
+    return "Sign-ups are turned off on this server (ACF_ALLOW_SIGNUP=false), so people join by invite only. The domains below apply once sign-ups are on.";
+  }
+  return "Domains are listed, but outgoing email isn't set up on this server (ACF_SMTP_HOST and ACF_SMTP_FROM), so sign-ups are closed until email is set up or all domains are removed. People join by invite only.";
+}
 
-/** How people join: sign-up limited to the company's email domains, and whether invites can be emailed. */
+/** How people join: sign-up limited to the company's email domains, OIDC SSO, and email invites. */
 export function SigninPage() {
+  const { user: me } = useApp();
+  const isOwner = me.role === "owner";
   const [settings, setSettings] = useState<SigninSettings | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [domain, setDomain] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [ssoIssuer, setSsoIssuer] = useState("");
+  const [ssoClientId, setSsoClientId] = useState("");
+  const [ssoSecret, setSsoSecret] = useState("");
+  const [ssoName, setSsoName] = useState("");
+  const [ssoOnly, setSsoOnly] = useState(false);
+  const [ssoMsg, setSsoMsg] = useState("");
+  const [ssoError, setSsoError] = useState("");
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
+  const show = (s: SigninSettings) => {
+    setSettings(s);
+    setSsoIssuer(s.sso.issuer);
+    setSsoClientId(s.sso.client_id);
+    setSsoSecret("");
+    setSsoName(s.sso.name);
+    setSsoOnly(s.sso.sso_only);
+  };
   useEffect(() => {
-    api.get<SigninSettings>("/admin/signin").then(setSettings)
+    api.get<SigninSettings>("/admin/signin").then(show)
       .catch((e) => { if (e instanceof ApiError && e.status === 403) setForbidden(true); else setError(e.message); });
   }, []);
-  const save = async (domains: string[], done: string) => {
-    setError("");
-    setMsg("");
-    try {
-      setSettings(await api.put<SigninSettings>("/admin/signin", { allowed_domains: domains }));
-      setMsg(done);
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    }
-  };
   const add = async (e: FormEvent) => {
     e.preventDefault();
     const d = domain.trim().toLowerCase().replace(/^@/, "");
-    if (settings && (await save([...settings.allowed_domains, d], `Added ${d}.`))) setDomain("");
+    setError("");
+    setMsg("");
+    try {
+      show(await api.post<SigninSettings>("/admin/signin/domains", { domain: d }));
+      setDomain("");
+      setMsg(`Added ${d}.`);
+    } catch (err) {
+      setError((err as Error).message);
+    }
   };
-  const lead = "How people join: by an invite from an admin, or by signing up with a company email address.";
+  const doRemove = async (d: string) => {
+    setError("");
+    setMsg("");
+    try {
+      show(await api.del<SigninSettings>(`/admin/signin/domains/${encodeURIComponent(d)}`));
+      setMsg(`Removed ${d}.`);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  const requestRemove = (d: string) => {
+    if (settings && settings.allowed_domains.length === 1 && settings.allow_signup) setConfirmRemove(d);
+    else doRemove(d);
+  };
+  const saveSso = async (e: FormEvent) => {
+    e.preventDefault();
+    setSsoError(""); setSsoMsg("");
+    try {
+      const next = await api.put<SigninSettings>("/admin/signin/sso", {
+        issuer: ssoIssuer,
+        client_id: ssoClientId,
+        client_secret: ssoSecret.trim() ? ssoSecret : null,
+        name: ssoName,
+        sso_only: ssoOnly,
+      });
+      show(next);
+      setSsoMsg("SSO saved.");
+    } catch (err) {
+      setSsoError((err as Error).message);
+    }
+  };
+  const clearSso = async () => {
+    setSsoError(""); setSsoMsg("");
+    try {
+      show(await api.del<SigninSettings>("/admin/signin/sso"));
+      setSsoMsg("SSO turned off.");
+    } catch (err) {
+      setSsoError((err as Error).message);
+    }
+  };
+  const lead = "How people join: by an invite from an admin, by signing up with a company email address, or through single sign-on.";
   if (forbidden) return <AdminFrame title="Sign-in" lead={lead}><NotAllowed /></AdminFrame>;
   return (
     <AdminFrame title="Sign-in" lead={lead}>
@@ -610,14 +784,14 @@ export function SigninPage() {
               <h2 id="signup-domains">Who can sign up</h2>
               <span className="hint" role="status">{msg}</span>
             </div>
-            <p className="hint" data-testid="signup-mode">{SIGNUP[settings.signup]}</p>
+            <p className="hint" data-testid="signup-mode">{signupDescription(settings)}</p>
             {settings.allowed_domains.length > 0 && (
               <ul className="domain-list" aria-label="Allowed email domains">
                 {settings.allowed_domains.map((d) => (
                   <li key={d}>
                     <span className="mono">@{d}</span>
                     <button type="button" className="btn ghost" aria-label={`Remove ${d}`}
-                      onClick={() => save(settings.allowed_domains.filter((x) => x !== d), `Removed ${d}.`)}>Remove</button>
+                      onClick={() => requestRemove(d)}>Remove</button>
                   </li>
                 ))}
               </ul>
@@ -626,19 +800,361 @@ export function SigninPage() {
               <label htmlFor="new-domain">Add an email domain</label>
               <div className="row-flex">
                 <input id="new-domain" className="input domain" placeholder="example.com" value={domain} maxLength={253}
-                  onChange={(e) => setDomain(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby="domain-hint" />
-                <button type="submit" className="btn" disabled={!domain.trim()}>Add</button>
+                  disabled={!settings.email} onChange={(e) => setDomain(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby="domain-hint" />
+                <button type="submit" className="btn" disabled={!settings.email || !domain.trim()}>Add</button>
               </div>
-              <span className="hint" id="domain-hint">Exact domains only: example.com doesn't include eu.example.com. Invites work for any address.</span>
+              <span className="hint" id="domain-hint">
+                {settings.email
+                  ? "Exact domains only: example.com doesn't include eu.example.com. People who sign up confirm their address by email. Invites work for any address."
+                  : "Set up outgoing email (ACF_SMTP_HOST and ACF_SMTP_FROM) before adding a domain, so people who sign up can confirm their address."}
+              </span>
+            </form>
+          </section>
+          <section className="card signin" aria-labelledby="sso-heading">
+            <div className="row-flex between wrap">
+              <h2 id="sso-heading">Single sign-on (OIDC)</h2>
+              <span className="hint" role="status">{ssoMsg}</span>
+            </div>
+            <p className="hint">
+              Let colleagues sign in with your company identity provider (Okta, Google Workspace, Microsoft Entra). Redirect URI:{" "}
+              <code className="mono">{window.location.origin}/api/auth/sso/callback</code>
+            </p>
+            <form className="stack" onSubmit={saveSso}>
+              <div className="field">
+                <label htmlFor="sso-name">Provider name <span className="hint">(optional)</span></label>
+                <input id="sso-name" className="input" placeholder="Okta" value={ssoName} maxLength={100}
+                  disabled={!isOwner} onChange={(e) => setSsoName(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="sso-issuer">Issuer URL</label>
+                <input id="sso-issuer" className="input" placeholder="https://acme.okta.com" value={ssoIssuer} maxLength={500}
+                  disabled={!isOwner} onChange={(e) => setSsoIssuer(e.target.value)} autoComplete="off" spellCheck={false} />
+              </div>
+              <div className="field">
+                <label htmlFor="sso-client-id">Client ID</label>
+                <input id="sso-client-id" className="input" value={ssoClientId} maxLength={300}
+                  disabled={!isOwner} onChange={(e) => setSsoClientId(e.target.value)} autoComplete="off" spellCheck={false} />
+              </div>
+              <div className="field">
+                <label htmlFor="sso-secret">Client secret <span className="hint">(optional for PKCE)</span></label>
+                <input id="sso-secret" className="input" type="password" value={ssoSecret} maxLength={500}
+                  placeholder={settings.sso.has_secret ? "Saved (leave empty to keep)" : ""}
+                  disabled={!isOwner} onChange={(e) => setSsoSecret(e.target.value)} autoComplete="new-password" />
+              </div>
+              <div className="list">
+                <div className="lrow">
+                  <div className="grow">
+                    <label className="title" htmlFor="sso-only">Require SSO for everyone</label>
+                    <div className="meta">Hides email sign-up and blocks password sign-in for members and admins. Owners keep password sign-in as a backup.</div>
+                  </div>
+                  <Toggle id="sso-only" checked={ssoOnly} onChange={setSsoOnly} disabled={!isOwner} label="Require SSO for everyone" />
+                </div>
+              </div>
+              {ssoError && <div className="banner" role="alert">{ssoError}</div>}
+              <div className="row-flex wrap">
+                {isOwner ? (
+                  <>
+                    <button type="submit" className="btn primary">Save SSO</button>
+                    {settings.sso.enabled && <button type="button" className="btn" onClick={clearSso}>Turn off SSO</button>}
+                  </>
+                ) : (
+                  <span className="hint">Only an owner can configure single sign-on.</span>
+                )}
+              </div>
             </form>
           </section>
           <section className="card signin" aria-labelledby="invite-emails">
-            <h2 id="invite-emails">Invite emails</h2>
+            <h2 id="invite-emails">Email</h2>
             <p className="hint" data-testid="invite-emails">{settings.email
-              ? "On. Admins can email an invite link from the server, or copy it instead."
-              : "Off. Admins copy each invite link and send it themselves. To email invites, set ACF_SMTP_HOST and ACF_SMTP_FROM on the server."}</p>
+              ? "On. Admins can email an invite link from the server, or copy it instead, and domain sign-ups confirm their address by email."
+              : "Off. Admins copy each invite link and send it themselves. To email invites and enable domain sign-ups, set ACF_SMTP_HOST and ACF_SMTP_FROM on the server."}</p>
           </section>
         </>
+      )}
+      {confirmRemove && (
+        <Dialog title="Let anyone sign up?" onClose={() => setConfirmRemove(null)} actions={<>
+          <button type="button" className="btn" onClick={() => setConfirmRemove(null)} data-autofocus>Cancel</button>
+          <button type="button" className="btn danger" onClick={() => { const d = confirmRemove; setConfirmRemove(null); doRemove(d); }}>Remove domain</button>
+        </>}>
+          <p>
+            Removing <strong>@{confirmRemove}</strong> leaves no allowed domains. Anyone who can reach this server will be able to create an account.
+          </p>
+          <p className="hint">If you want people to join by invite only, set ACF_ALLOW_SIGNUP=false on the server instead.</p>
+        </Dialog>
+      )}
+    </AdminFrame>
+  );
+}
+
+const MAX_RATE = 10 ** 12;
+
+function monthLabel(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  if (!y || !m) return ym;
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(undefined, { year: "numeric", month: "short", timeZone: "UTC" });
+}
+
+function tokenSum(n: number): string {
+  return n.toLocaleString();
+}
+
+function rateField(text: string): number | string {
+  const m = toMicros(text);
+  if (m === null) return "Enter a rate in dollars (0 or more).";
+  if (Number.isNaN(m) || m < 0) return "Enter a non-negative amount in dollars, like 2.50.";
+  if (m > MAX_RATE) return `Enter at most ${dollars(MAX_RATE)}.`;
+  return m;
+}
+
+function EditPriceDialog({
+  row,
+  onClose,
+  onSaved,
+}: {
+  row: ModelPriceRow;
+  onClose: () => void;
+  onSaved: (models: ModelPriceRow[], msg: string) => void;
+}) {
+  const [inp, setInp] = useState(toDollars(row.input_micros));
+  const [out, setOut] = useState(toDollars(row.output_micros));
+  const [cr, setCr] = useState(toDollars(row.cache_read_micros));
+  const [cw, setCw] = useState(toDollars(row.cache_write_micros));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = [rateField(inp), rateField(out), rateField(cr), rateField(cw)];
+    const bad = parsed.find((x) => typeof x === "string");
+    if (typeof bad === "string") { setError(bad); return; }
+    const [input_micros, output_micros, cache_read_micros, cache_write_micros] = parsed as number[];
+    setError("");
+    setBusy(true);
+    try {
+      const res = await api.put<{ models: ModelPriceRow[] }>("/admin/prices", {
+        model: row.model, input_micros, output_micros, cache_read_micros, cache_write_micros,
+      });
+      onSaved(res.models, `Saved prices for ${row.model}.`);
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reset = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      const res = await api.del<{ models: ModelPriceRow[] }>(`/admin/prices?model=${encodeURIComponent(row.model)}`);
+      onSaved(res.models, `Reset prices for ${row.model} to default.`);
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const ph = row.default ?? row.fallback;
+  return (
+    <Dialog title={`Prices for ${row.model}`} onClose={onClose} actions={<>
+      {row.custom && <button type="button" className="btn danger" disabled={busy} onClick={reset}>Reset to default</button>}
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="submit" form="price-form" className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save price"}</button>
+    </>}>
+      <p className="hint">Dollars per million tokens. Applies to new model calls.</p>
+      <form id="price-form" className="stack" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="rate-in">Input (per 1M tokens)</label>
+          <MoneyInput id="rate-in" value={inp} onChange={setInp} placeholder={ph ? toDollars(ph.input_micros) || "0" : "0"} />
+        </div>
+        <div className="field">
+          <label htmlFor="rate-out">Output (per 1M tokens)</label>
+          <MoneyInput id="rate-out" value={out} onChange={setOut} placeholder={ph ? toDollars(ph.output_micros) || "0" : "0"} />
+        </div>
+        <div className="field">
+          <label htmlFor="rate-cr">Cache read (per 1M tokens)</label>
+          <MoneyInput id="rate-cr" value={cr} onChange={setCr} placeholder={ph ? toDollars(ph.cache_read_micros) || "0" : "0"} />
+        </div>
+        <div className="field">
+          <label htmlFor="rate-cw">Cache write (per 1M tokens)</label>
+          <MoneyInput id="rate-cw" value={cw} onChange={setCw} placeholder={ph ? toDollars(ph.cache_write_micros) || "0" : "0"} />
+        </div>
+        {error && <div className="banner" role="alert">{error}</div>}
+      </form>
+    </Dialog>
+  );
+}
+
+/** Company-wide spending by person and model, 6-month trend, CSV export, and model pricing overrides. */
+export function UsagePage() {
+  const [month, setMonth] = useState("");
+  const [report, setReport] = useState<AdminUsage | null>(null);
+  const [prices, setPrices] = useState<ModelPriceRow[] | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [error, setError] = useState("");
+  const [priceMsg, setPriceMsg] = useState("");
+  const [editing, setEditing] = useState<ModelPriceRow | null>(null);
+
+  const load = useCallback((m: string) => {
+    const q = m ? `?month=${encodeURIComponent(m)}` : "";
+    api.get<AdminUsage>(`/admin/usage${q}`).then((r) => { setReport(r); setMonth(r.month); })
+      .catch((e) => { if (e instanceof ApiError && e.status === 403) setForbidden(true); else setError(e.message); });
+    api.get<{ models: ModelPriceRow[] }>("/admin/prices").then((p) => setPrices(p.models))
+      .catch((e) => { if (e instanceof ApiError && e.status === 403) setForbidden(true); });
+  }, []);
+
+  useEffect(() => { load(""); }, [load]);
+
+  const lead = "Monthly spending across people and models, six-month history, and model rates.";
+  if (forbidden) return <AdminFrame title="Usage" lead={lead}><NotAllowed /></AdminFrame>;
+  const csvHref = report ? `/api/admin/usage.csv?month=${encodeURIComponent(report.month)}` : "/api/admin/usage.csv";
+  const maxTrend = Math.max(1, ...(report?.trend.map((t) => t.cost_micros) ?? [1]));
+
+  return (
+    <AdminFrame
+      title="Usage"
+      lead={lead}
+      actions={report && (
+        <div className="row-flex">
+          <label className="sr-only" htmlFor="usage-month">Month</label>
+          <select id="usage-month" className="input" style={{ width: "auto" }} value={month} onChange={(e) => load(e.target.value)}>
+            {report.trend.map((t) => (
+              <option key={t.month} value={t.month}>{monthLabel(t.month)}</option>
+            ))}
+          </select>
+          <a className="btn" href={csvHref} download><IconDownload />Download CSV</a>
+        </div>
+      )}
+    >
+      {error && <div className="banner" role="alert">{error}</div>}
+      {report && (
+        <>
+          {report.unpriced_models.length > 0 && (
+            <div className="banner" role="status" data-testid="unpriced-banner">
+              Unpriced {report.unpriced_models.length === 1 ? "model" : "models"} ({report.unpriced_models.join(", ")}): billed calls use the provider's highest known rates until priced below.
+            </div>
+          )}
+
+          <p className="hint" data-testid="usage-summary">
+            {dollars(report.total_micros)} spent across {report.calls} {report.calls === 1 ? "call" : "calls"} in {monthLabel(report.month)} ({report.timezone}).
+          </p>
+
+          <section className="stack" aria-labelledby="trend-title">
+            <h2 id="trend-title">Six-month trend</h2>
+            <div className="usage-trend" data-testid="usage-trend">
+              {report.trend.map((t) => (
+                <div className="trend-row" key={t.month}>
+                  <span className="trend-label">{monthLabel(t.month)}</span>
+                  <div className="trend-track" aria-hidden="true">
+                    <div className="trend-fill" style={{ width: `${Math.round((t.cost_micros / maxTrend) * 100)}%` }} />
+                  </div>
+                  <span className="trend-val">{dollars(t.cost_micros)}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="stack" aria-labelledby="by-person-title">
+            <h2 id="by-person-title">By person</h2>
+            <div className="table-wrap">
+              <table className="table people" aria-label="Usage by person">
+                <thead>
+                  <tr><th scope="col">Person</th><th scope="col">Calls</th><th scope="col">Tokens (in / out)</th><th scope="col">Cost</th></tr>
+                </thead>
+                <tbody>
+                  {report.by_person.length === 0 && <tr><td colSpan={4} className="empty">No billed usage in {monthLabel(report.month)}.</td></tr>}
+                  {report.by_person.map((p) => (
+                    <tr key={p.user_id} aria-label={p.name}>
+                      <td className="person"><span className="title">{p.name}</span>{p.email && <span className="meta">{p.email}</span>}</td>
+                      <td className="when">{p.calls}</td>
+                      <td className="when">{tokenSum(p.input_tokens + p.cache_read_tokens + p.cache_write_tokens)} / {tokenSum(p.output_tokens)}</td>
+                      <td className="spend">{dollars(p.cost_micros)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="stack" aria-labelledby="by-model-title">
+            <h2 id="by-model-title">By model</h2>
+            <div className="table-wrap">
+              <table className="table people" aria-label="Usage by model">
+                <thead>
+                  <tr><th scope="col">Model</th><th scope="col">Calls</th><th scope="col">Tokens (in / out)</th><th scope="col">Cost</th></tr>
+                </thead>
+                <tbody>
+                  {report.by_model.length === 0 && <tr><td colSpan={4} className="empty">No billed model calls in {monthLabel(report.month)}.</td></tr>}
+                  {report.by_model.map((m) => (
+                    <tr key={m.model} aria-label={m.model}>
+                      <td className="person">
+                        <span className="title mono">{m.model}</span>
+                        {m.unpriced && <span className="badge warning">Unpriced</span>}
+                      </td>
+                      <td className="when">{m.calls}</td>
+                      <td className="when">{tokenSum(m.input_tokens + m.cache_read_tokens + m.cache_write_tokens)} / {tokenSum(m.output_tokens)}</td>
+                      <td className="spend">{dollars(m.cost_micros)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+
+      {prices && (
+        <section className="stack" aria-labelledby="prices-title">
+          <div className="row-flex between wrap">
+            <h2 id="prices-title">Model prices</h2>
+            <span className="hint" role="status">{priceMsg}</span>
+          </div>
+          <p className="hint">Rates per million tokens. Custom prices apply to future model calls.</p>
+          <div className="table-wrap">
+            <table className="table people" aria-label="Model prices">
+              <thead>
+                <tr><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Rates (in / out / read / write)</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+              </thead>
+              <tbody>
+                {prices.map((m) => (
+                  <tr key={m.model} aria-label={`Price for ${m.model}`}>
+                    <td className="person">
+                      <span className="title mono">{m.model}</span>
+                      {m.name !== m.id && <span className="meta">{m.name}</span>}
+                    </td>
+                    <td className="status">
+                      {m.unpriced ? <span className="badge warning">Unpriced</span>
+                        : m.custom ? <span className="badge strong">Custom</span>
+                          : <span className="badge plain">Default</span>}
+                    </td>
+                    <td className="when">
+                      {m.input_micros != null
+                        ? `${dollars(m.input_micros)} / ${dollars(m.output_micros!)} / ${dollars(m.cache_read_micros!)} / ${dollars(m.cache_write_micros!)}`
+                        : "Not set (uses max provider rates)"}
+                    </td>
+                    <td className="actions">
+                      <button type="button" className="btn sm" onClick={() => setEditing(m)} aria-label={`Edit price for ${m.model}`}>Edit</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+      {editing && (
+        <EditPriceDialog
+          row={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(updated, m) => {
+            setPrices(updated);
+            setPriceMsg(m);
+            load(month);
+          }}
+        />
       )}
     </AdminFrame>
   );

@@ -363,3 +363,27 @@ async def test_hits_count_in_a_window_every_process_shares(kind, request):
         await asyncio.sleep(0.7)
         assert await b.hits("tries:x", window=0.5, add=0) == 0
         assert await a.hits("tries:x", window=0.5) == 1
+
+
+async def test_hits_stay_fast_with_many_keys():
+    """Every client address that tries counts under its own name. A process that has seen many of them answers each
+    hit at once (the event loop doesn't stall), and keeps a bounded number of them."""
+    import time
+
+    b = bus.LocalBus()
+    n, start = 0, time.perf_counter()
+    while n < 3 * bus.HITS_MAX and time.perf_counter() - start < 3:
+        await b.hits(f"invite-failures:10.0.{n}", window=600)
+        n += 1
+    assert n == 3 * bus.HITS_MAX, f"{n} hits in 3 s: each hit costs more as names pile up"
+    assert len(b._hits) <= bus.HITS_MAX
+    # The oldest names make room; the newest still count.
+    assert await b.hits(f"invite-failures:10.0.{n - 1}", window=600, add=0) == 1
+    assert await b.hits("invite-failures:10.0.0", window=600, add=0) == 0
+
+
+async def test_reading_hits_keeps_nothing():
+    b = bus.LocalBus()
+    for i in range(100):
+        assert await b.hits(f"never-hit:{i}", window=600, add=0) == 0
+    assert b._hits == {}

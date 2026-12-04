@@ -125,24 +125,37 @@ def org():
         saved = dict(row.settings or {}), row.timezone
 
     def set_(default: int | None = None, cap: int | None = None, allow_user_keys: bool = False, timezone: str = "UTC"):
+        from acf import usage
+
         with session_scope() as db:
             row = db.get(Organization, ORG_ID)
+            prev_tz = row.timezone
             row.settings = {**saved[0], **Policy(default, cap, allow_user_keys).settings()}
             row.timezone = timezone
+            if timezone != prev_tz:
+                usage.rebuild_spend_months(db)
 
     yield set_
+    from acf import usage
+
     with session_scope() as db:
         row = db.get(Organization, ORG_ID)
+        prev_tz = row.timezone
         row.settings, row.timezone = saved
+        if saved[1] != prev_tz:
+            usage.rebuild_spend_months(db)
 
 
 def spend(user_id: int, micros: int, at=None, billed: bool = True) -> None:
     """A row in the spending ledger, as a model call writes it (`at` is naive UTC; default now)."""
-    from acf.db import UsageEvent, session_scope, utcnow
+    from acf import usage
+    from acf.db import ORG_ID, UsageEvent, session_scope, utcnow
 
     with session_scope() as db:
-        db.add(
+        usage.record_event(
+            db,
             UsageEvent(
+                org_id=ORG_ID,
                 user_id=user_id,
                 at=at or utcnow(),
                 source="chat",
@@ -150,7 +163,7 @@ def spend(user_id: int, micros: int, at=None, billed: bool = True) -> None:
                 model="claude-opus-5-5",
                 cost_micros=micros,
                 billed=billed,
-            )
+            ),
         )
 
 

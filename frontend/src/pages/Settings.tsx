@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, dayName, dollars, effortName, type ModelEntry, type ProviderEntry, type Settings } from "../api";
+import { api, dayName, dollars, effortName, type ModelEntry, type MyUsage, type ProviderEntry, type Settings } from "../api";
 import { Toggle } from "../components/Toggle";
 import { PageHeader, Topbar, useApp } from "../App";
+import { AskBudgetDialog } from "../components/BudgetNote";
 
 type SandboxStatus = { kind: string; isolated: boolean; state: string; name?: string; image?: string };
 type AcpToken = { hint: string; created_at: string; last_used_at: string | null };
@@ -319,11 +320,15 @@ export default function SettingsPage() {
   const page = useRef<HTMLDivElement>(null);
   const [sandbox, setSandbox] = useState<SandboxStatus | null>(null);
   const [version, setVersion] = useState("");
+  const [myUsage, setMyUsage] = useState<MyUsage | null>(null);
+  const [askingBudget, setAskingBudget] = useState(false);
+  const [budgetNotice, setBudgetNotice] = useState("");
 
   useEffect(() => {
     api.get<Settings>("/settings").then(setS);
     api.get<SandboxStatus>("/sandbox").then(setSandbox).catch(() => {});
     api.get<{ version: string }>("/health").then((h) => setVersion(h.version)).catch(() => {});
+    api.get<MyUsage>("/usage/me").then(setMyUsage).catch(() => {});
   }, []);
 
   // The section menu follows the scroll: the last section whose top has passed the top of the page.
@@ -399,6 +404,26 @@ export default function SettingsPage() {
                   <div className="meta">
                     {dollars(budget.spent_micros)} of {dollars(budget.allowance_micros)} spent this month · Resets on {dayName(budget.resets_on)}
                   </div>
+                  {budgetNotice && <div className="meta" role="status">{budgetNotice}</div>}
+                </div>
+                {!budget.company_capped && (
+                  <button type="button" className="btn sm" onClick={() => setAskingBudget(true)}>Ask for more</button>
+                )}
+              </div>
+            )}
+            {askingBudget && <AskBudgetDialog onClose={() => setAskingBudget(false)} onDone={setBudgetNotice} />}
+            {myUsage && (
+              <div className="lrow" data-testid="your-spend">
+                <div className="grow">
+                  <div className="title">Your spend this month</div>
+                  <div className="meta">
+                    {dollars(myUsage.total_micros)} across {myUsage.calls} {myUsage.calls === 1 ? "model call" : "model calls"}
+                  </div>
+                  {myUsage.models.length > 0 && (
+                    <div className="meta" style={{ marginTop: 4 }}>
+                      {myUsage.models.map((m) => `${m.model}: ${dollars(m.cost_micros)} (${m.calls})`).join(" · ")}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

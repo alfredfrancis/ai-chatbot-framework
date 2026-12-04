@@ -95,11 +95,19 @@ A closer look at what AI Chatbot Framework does. The [README](../README.md) has 
     files.
   - The **Admin log** lists every change (who, what, to whom, when) and downloads as CSV. Admins see
     metadata only, never anyone's chats or files.
-  - **Budgets** (off until set): a monthly budget per person, a person's own budget from the People page
-    (next to what each spent this month), an optional company limit, and whether people may use their own
-    API keys (off by default once budgets are on). At 80% people see a warning above the message box; at
-    100% new work stops (chats, tasks, sub-agents) until the month resets, with "Ask for more" shown for
-    when requests arrive. Settings shows "Your budget": spent of budget this month, and the reset date.
+  - **Invites, sign-in domains, and OIDC SSO** – admins invite people with single-use links (emailed when
+    `ACF_SMTP_*` is set, else copied once) and can limit self-sign-up to exact company email domains on
+    **Admin → Sign-in** (confirmed by email before the account is created). Owners can also configure OIDC
+    single sign-on (with PKCE, state, nonce, and optional SSO-only mode where owners keep password sign-in).
+  - **Budgets & usage** (budgets off until set by an owner): a monthly budget per person, a person's own budget
+    from the People page (next to what each spent this month), an optional company limit, and whether people
+    may use their own API keys (off by default once budgets are on). At 80% people see a warning above the
+    message box; at 100% new work stops before the next model call (chats, tasks, sub-agents) until the month
+    resets (a call already running finishes, and messages sent while blocked are saved without a model call).
+    People can click **Ask for more** to request extra budget for the month, with optional auto-approval, an
+    admin approval queue, and in-app notifications. Settings shows "Your budget" and "Your spend this month"
+    by model; **Admin → Usage** shows spending by person and by model, a six-month trend, CSV export, and
+    model rate editing (flagging unpriced models until an admin sets their prices).
 - A calm, keyboard-friendly interface (⌘K command menu, shortcuts), dark and light themes, phone layout,
   built from a documented design system whose tokens live in `design/tokens.json`.
 - **Installable app (PWA)** – install it from the browser (Chrome/Edge: the install icon in the address

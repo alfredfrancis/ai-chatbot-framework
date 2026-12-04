@@ -30,6 +30,7 @@ test("browse the workspace, upload, and see the agent's changes", async ({ page 
   await say(page, "write: notes/plan.md | # Plan for Friday\n\n- Bake 40 pastéis de nata\n- Call the flour supplier");
   await expect(lastAssistant(page)).toContainText("Result: Wrote notes/plan.md");
   await say(page, "remember: Maya prefers euros");
+  await expect(page.getByTestId("steps-summary")).toHaveCount(2);
   await openSteps(page);
   await expect(page.getByTestId("tool-step").last()).toContainText("memory.md");
   // A Docker sandbox only starts on the first command; once the agent has run one, the sidebar shows it live

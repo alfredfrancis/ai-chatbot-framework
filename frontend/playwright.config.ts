@@ -1,6 +1,7 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const py = process.env.PYTHON ?? `${root}.venv/bin/python`;
 // Other ports let two checkouts run their suites at once (start-acf.sh reads ACF_PORT and FAKE_LLM_PORT too).
 const app = process.env.ACF_PORT ?? "8765";
@@ -24,13 +25,13 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: "dark" } }],
   webServer: [
     {
-      command: `${py} -m tests.fakes.fake_llm --port ${llm}`,
+      command: `"${py}" -m tests.fakes.fake_llm --port ${llm}`,
       cwd: `${root}backend`,
       url: `http://127.0.0.1:${llm}/_requests`,
       reuseExistingServer: !process.env.CI,
     },
     {
-      command: `${py} -m tests.fakes.oauth_mcp --port ${oauth}`,
+      command: `"${py}" -m tests.fakes.oauth_mcp --port ${oauth}`,
       cwd: `${root}backend`,
       url: `http://127.0.0.1:${oauth}/.well-known/oauth-authorization-server`,
       reuseExistingServer: !process.env.CI,

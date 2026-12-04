@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import json
 import logging
 import os
 import re
@@ -22,6 +23,7 @@ import shutil
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from sqlalchemy import func, or_, text, update
 from sqlalchemy.exc import OperationalError
@@ -44,8 +46,16 @@ Action = Literal[
     "invite_revoked",
     "invite_accepted",
     "signup_domains_changed",
+    "sso_changed",
+    "sso_joined",
+    "sso_linked",
     "budgets_changed",
     "budget_changed",
+    "budget_requested",
+    "budget_approved",
+    "budget_declined",
+    "price_changed",
+    "price_reset",
 ]
 
 
@@ -87,13 +97,15 @@ def search(db: Session, q: str, offset: int, limit: int) -> dict[str, Any]:
     total = query.count()
     rows = query.order_by(func.lower(User.name), User.email).offset(offset).limit(limit).all()
     now = utcnow()
-    pol, (start, _) = budget.policy(db), usage.month(now)
+    org = db.get(Organization, ORG_ID)
+    pol = budget.Policy.of(org.settings if org else None)
+    month_key, start, _ = usage.month_window(now, usage.tz_from_name(org.timezone if org else "UTC"))
     spent = usage.month_spend_by_user([u.id for u in rows], now)
     users = [
-        {**person(u), "spent_micros": spent[u.id], "allowance_micros": budget.allowance(db, u, start, pol)}
+        {**person(u), "spent_micros": spent[u.id], "allowance_micros": budget.allowance(db, u, start, pol, month_key)}
         for u in rows
     ]
-    return {"users": users, "total": total, "offset": offset, "limit": limit}
+    return {"users": users, "total": total, "offset": offset, "limit": limit, "budgets_on": pol.on}
 
 
 # ------------------------------------------------------------------ rules
@@ -179,7 +191,16 @@ def set_role(db: Session, actor: User, target: User, role: Role) -> None:
     if role != "owner":
         _keep_an_owner(db, target)
     record(db, actor, "role_changed", target, **{"from": target.role, "to": role})
+    if rank(role) < rank(target.role):
+        lost = "an admin" if role == "member" else "an owner"
+        _revoke_invites(db, actor, target, f"the person who invited them is no longer {lost}", role)
     target.role = role
+
+
+def _revoke_invites(db: Session, actor: User, inviter: User, reason: str, role: Role | None = None) -> None:
+    from acf import invites
+
+    invites.revoke_made_by(db, actor, inviter, reason, role)
 
 
 def deactivate(db: Session, actor: User, target: User) -> None:
@@ -190,6 +211,7 @@ def deactivate(db: Session, actor: User, target: User) -> None:
     target.disabled_at = utcnow()
     sign_out_everywhere(db, target.id)
     record(db, actor, "deactivated", target)
+    _revoke_invites(db, actor, target, "the person who invited them was deactivated")
 
 
 def reactivate(db: Session, actor: User, target: User) -> None:
@@ -227,6 +249,7 @@ def delete(db: Session, actor: User, target: User, confirm: str) -> None:
         raise Refused(409, "Type the person's email address to confirm.")
     _keep_an_owner(db, target)
     record(db, actor, "deleted", target, name=target.name)
+    _revoke_invites(db, actor, target, "the person who invited them was deleted")
     db.delete(target)
 
 
@@ -234,33 +257,111 @@ def delete(db: Session, actor: User, target: User, confirm: str) -> None:
 
 # A domain name in lower case: dot-separated labels of letters, digits and inner hyphens (punycode for others).
 DOMAIN = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]")
-MAX_DOMAINS = 50  # the API takes no more
+MAX_DOMAINS = 50
+NEEDS_EMAIL = (
+    "Set up email first (ACF_SMTP_HOST and ACF_SMTP_FROM): people who sign up with a company address confirm it "
+    "with a link sent to that address."
+)
 
 
 def signin(db: Session) -> dict[str, Any]:
-    from acf import mailer
+    from acf import config, mailer, oidc
 
     domains = allowed_domains(db)
-    return {"signup": signup_mode(domains), "allowed_domains": domains, "email": mailer.configured()}
+    sso_on_only = oidc.sso_only(db)
+    return {
+        "signup": "closed" if sso_on_only else signup_mode(domains),
+        "allowed_domains": domains,
+        "email": mailer.configured(),
+        "allow_signup": config.settings.allow_signup,
+        "sso": oidc.admin_view(db),
+    }
 
 
-def set_allowed_domains(db: Session, actor: User, raw: list[str]) -> None:
+def _domain(raw: str) -> str:
     """Exact domains only (no wildcards): "acme.com" lets a@acme.com sign up, not a@eu.acme.com."""
-    domains: list[str] = []
-    for item in raw:
-        d = item.strip().lower().removeprefix("@")
-        if not DOMAIN.fullmatch(d):
-            raise Refused(400, f"“{item.strip()[:100]}” isn't a domain. Enter one like example.com.")
-        if d not in domains:
-            domains.append(d)
+    d = raw.strip().lower().removeprefix("@")
+    if not DOMAIN.fullmatch(d):
+        raise Refused(400, f"“{raw.strip()[:100]}” isn't a domain. Enter one like example.com.")
+    return d
+
+
+def _set_domains(db: Session, actor: User, change: Callable[[list[str]], list[str]]) -> None:
+    """Apply `change` to the list as it is under lock(), so two admins changing it at once both count."""
     lock(db)
     org = db.get(Organization, ORG_ID)
     assert org is not None
     before = allowed_domains(db)
-    if before == domains:
+    after = change(before)
+    if after == before:
         return
-    org.settings = {**(org.settings or {}), "allowed_domains": domains}  # a new dict: JSON columns track assignment
-    record(db, actor, "signup_domains_changed", None, **{"from": ", ".join(before), "to": ", ".join(domains)})
+    org.settings = {**(org.settings or {}), "allowed_domains": after}  # a new dict: JSON columns track assignment
+    record(db, actor, "signup_domains_changed", None, **{"from": ", ".join(before), "to": ", ".join(after)})
+
+
+def add_domain(db: Session, actor: User, raw: str) -> None:
+    from acf import mailer
+
+    d = _domain(raw)
+    if not mailer.configured():
+        raise Refused(409, NEEDS_EMAIL)
+
+    def add(domains: list[str]) -> list[str]:
+        if d in domains:
+            return domains
+        if len(domains) >= MAX_DOMAINS:
+            raise Refused(409, f"You can list up to {MAX_DOMAINS} domains.")
+        return [*domains, d]
+
+    _set_domains(db, actor, add)
+
+
+def remove_domain(db: Session, actor: User, raw: str) -> None:
+    """Removing one that isn't listed (another admin just did) changes nothing."""
+    d = raw.strip().lower().removeprefix("@")
+    _set_domains(db, actor, lambda domains: [x for x in domains if x != d])
+
+
+def set_sso(
+    db: Session,
+    actor: User,
+    issuer: str,
+    client_id: str,
+    client_secret: str | None,
+    name: str,
+    sso_only: bool,
+) -> None:
+    """Configure OIDC single sign-on for the organization (owner-only). Passing an empty issuer disables SSO."""
+    lock(db)
+    db.refresh(actor)
+    if actor.disabled_at is not None or actor.role != "owner":
+        raise Refused(403, "Only an owner can configure single sign-on.")
+    org = db.get(Organization, ORG_ID)
+    assert org is not None
+    clean_issuer = issuer.strip().rstrip("/")
+    if not clean_issuer:
+        if not org.oidc_issuer and not (org.settings or {}).get("sso_only"):
+            return
+        org.oidc_issuer = None
+        org.oidc_client_id = None
+        org.oidc_client_secret = None
+        org.oidc_name = None
+        org.settings = {**(org.settings or {}), "sso_only": False}
+        record(db, actor, "sso_changed", None, enabled=False)
+        return
+    parsed = urlparse(clean_issuer)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise Refused(400, "Enter an issuer URL starting with https:// or http://.")
+    clean_id = client_id.strip()
+    if not clean_id:
+        raise Refused(400, "Enter the OIDC client ID.")
+    org.oidc_issuer = clean_issuer
+    org.oidc_client_id = clean_id
+    if client_secret is not None:
+        org.oidc_client_secret = client_secret.strip() or None
+    org.oidc_name = name.strip() or None
+    org.settings = {**(org.settings or {}), "sso_only": bool(sso_only)}
+    record(db, actor, "sso_changed", None, enabled=True, issuer=clean_issuer, sso_only=bool(sso_only))
 
 
 def set_budgets(db: Session, actor: User, new: budget.Policy) -> None:
@@ -398,6 +499,6 @@ def events_csv(db: Session) -> str:
     for e in rows.yield_per(500):
         d = dict(e.details or {})
         by, target = d.pop("actor", None) or "server", d.pop("target", None)
-        extra = "; ".join(f"{k}={v}" for k, v in sorted(d.items()))
+        extra = "; ".join(f"{k}={json.dumps(v) if isinstance(v, dict | list) else v}" for k, v in sorted(d.items()))
         w.writerow([_cell(x) for x in (_iso(e.at), e.action, by, target, extra)])
     return out.getvalue()

@@ -335,7 +335,7 @@ details.tools ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; color: 
   padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); color: var(--text-muted); }
 /* Above the message box: the monthly budget once 80% of it is used (a quiet line) or all of it (a box). */
 .budget-note { width: 100%; max-width: 820px; margin: 0 auto var(--space-2); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4); font-size: 14px; line-height: 20px; color: var(--warning); }
+  gap: var(--space-2) var(--space-4); font-size: 16px; line-height: 24px; color: var(--warning); }
 .budget-note.blocked { padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--warning-subtle); }
 /* Skills offered while typing "/name": a list above the message box. */
 .composer { position: relative; }
@@ -872,6 +872,17 @@ ol.oui-steps { gap: var(--space-3); }
 .domain-list .mono { font-family: var(--font-mono); font-size: 15px; overflow-wrap: anywhere; }
 .input.domain { max-width: 360px; }
 .card.signin p { margin: 0; }
+.notif-btn { position: relative; }
+.notif-count { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+  background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
+.notif-item { width: 100%; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.notif-item.unread .title { color: var(--accent); }
+.usage-trend { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-raised); padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.trend-row { display: grid; grid-template-columns: 96px 1fr auto; align-items: center; gap: var(--space-3); }
+.trend-label { font-size: 14px; color: var(--text-muted); white-space: nowrap; }
+.trend-track { height: 10px; border-radius: 999px; background: var(--bg); overflow: hidden; }
+.trend-fill { height: 100%; border-radius: 999px; background: var(--accent); min-width: 2px; }
+.trend-val { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The invite page's address comes from the invite: shown, not editable. */
 .auth-card .input[readonly] { background: var(--bg-raised); color: var(--text-muted); }
 /* Phones: each row is a block; people show name and the menu on the first line, role, status and last active below. */

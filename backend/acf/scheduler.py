@@ -285,16 +285,30 @@ async def recover() -> None:
 
 def _claim_due(now: datetime) -> list[int]:
     """Claim every due task: only the process whose update moves next_run_at on starts it. A deactivated
-    account's tasks are claimed (their schedule moves on) but not started."""
+    account's tasks are claimed (their schedule moves on) but not started. A blocked one-off task stays
+    enabled and pending so it runs once budget is available."""
     started = []
     with session_scope() as db:
         due = (
-            db.query(Task.id, Task.next_run_at, Task.schedule, Task.timezone, Task.run_at, User.disabled_at)
+            db.query(
+                Task.id,
+                Task.next_run_at,
+                Task.schedule,
+                Task.timezone,
+                Task.run_at,
+                Task.model,
+                Task.last_status,
+                User,
+            )
             .join(User, User.id == Task.user_id)
             .filter(Task.enabled.is_(True), Task.next_run_at.is_not(None), Task.next_run_at <= now)
             .all()
         )
-    for task_id, due_at, schedule, tz, run_at, disabled_at in due:
+    for task_id, due_at, schedule, tz, run_at, model, last_status, user in due:
+        if run_at is not None and user.disabled_at is None and budget.stops(LLMConfig.for_user(user, model)):
+            if last_status != BLOCKED:
+                _set(task_id, last_status=BLOCKED, last_run_at=now)
+            continue
         # one-off: it never runs again by itself
         after = {Task.next_run_at: None, Task.enabled: False} if run_at is not None else {}
         after = after or {Task.next_run_at: next_run(schedule, tz, now)}
@@ -304,7 +318,7 @@ def _claim_due(now: datetime) -> list[int]:
                 .filter(Task.id == task_id, Task.next_run_at == due_at)
                 .update(after, synchronize_session=False)
             )
-        if claimed and disabled_at is None:
+        if claimed and user.disabled_at is None:
             started.append(task_id)
     return started
 

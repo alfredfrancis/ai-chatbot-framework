@@ -440,4 +440,192 @@ async def test_my_usage_this_month_by_source_and_model(client, user):
         "subagent": sum(r.cost_micros for r in found if r.source == "subagent"),
     }
     assert body["by_model"] == {OPUS: total}
+    assert body["calls"] == len(found)
     assert body["month_start"].endswith("-01T00:00:00Z")
+    assert body["models"] == [
+        {
+            "model": OPUS,
+            "provider": "anthropic",
+            "id": "claude-opus-5-5",
+            "cost_micros": total,
+            "calls": len(found),
+            "input_tokens": sum(r.input_tokens for r in found),
+            "output_tokens": sum(r.output_tokens for r in found),
+            "cache_read_tokens": sum(r.cache_read_tokens for r in found),
+            "cache_write_tokens": sum(r.cache_write_tokens for r in found),
+        }
+    ]
+
+
+# ------------------------------------------------------------------ admin views & price editing
+
+
+@pytest.fixture
+async def owner_client(client, user):
+    import time
+
+    import httpx
+
+    from acf.db import User
+    from acf.main import create_app
+
+    c = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://test", timeout=120)
+    email = f"spending-owner-{time.time_ns()}@example.com"
+    r = await c.post("/api/auth/signup", json={"email": email, "password": "correct horse", "name": "Ada"})
+    assert r.status_code == 200, r.text
+    with session_scope() as db:
+        db.get(User, r.json()["user"]["id"]).role = "owner"
+        db.get(User, user["id"]).role = "member"
+    yield c
+    await c.aclose()
+
+
+async def test_admin_usage_views_trend_and_csv(client, user, owner_client):
+    import csv
+    import io
+
+    from acf.db import User
+
+    # Member is blocked from admin usage endpoints.
+    for path in ("/api/admin/usage", "/api/admin/usage.csv", "/api/admin/prices"):
+        assert (await client.get(path)).status_code == 403
+
+    before = (await owner_client.get("/api/admin/usage")).json()
+
+    # Rename member with a formula-like name to test CSV injection protection.
+    now = datetime.now(UTC).replace(tzinfo=None)
+    prev_y, prev_m = (now.year - 1, 12) if now.month == 1 else (now.year, now.month - 1)
+    prev_ym = f"{prev_y:04d}-{prev_m:02d}"
+    with session_scope() as db:
+        db.get(User, user["id"]).name = "=SUM(1,2)"
+        # Backdate one billed event into previous month and add one current-month unpriced call.
+        db.add_all(
+            [
+                UsageEvent(
+                    org_id=ORG_ID,
+                    user_id=user["id"],
+                    at=datetime(prev_y, prev_m, 15, 12, 0),
+                    source="chat",
+                    provider="anthropic",
+                    model="claude-opus-5-5",
+                    input_tokens=1000,
+                    output_tokens=100,
+                    cost_micros=250_000,
+                    billed=True,
+                ),
+                UsageEvent(
+                    org_id=ORG_ID,
+                    user_id=user["id"],
+                    at=now,
+                    source="chat",
+                    provider="anthropic",
+                    model="claude-unpriced-9",
+                    input_tokens=500,
+                    output_tokens=50,
+                    cost_micros=100_000,
+                    billed=True,
+                    unpriced=True,
+                ),
+                UsageEvent(
+                    org_id=ORG_ID,
+                    user_id=user["id"],
+                    at=now,
+                    source="chat",
+                    provider="anthropic",
+                    model="claude-opus-5-5",
+                    input_tokens=500,
+                    output_tokens=50,
+                    cost_micros=999_999,
+                    billed=False,  # user's own key: never counted in admin billed totals
+                ),
+            ]
+        )
+
+    res = await owner_client.get("/api/admin/usage")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total_micros"] - before["total_micros"] == 100_000
+    assert body["calls"] - before["calls"] == 1
+    assert body["unpriced_calls"] - before["unpriced_calls"] == 1
+    assert "anthropic:claude-unpriced-9" in body["unpriced_models"]
+    person = next(p for p in body["by_person"] if p["user_id"] == user["id"])
+    assert person["name"] == "=SUM(1,2)" and person["cost_micros"] == 100_000
+    unp_model = next(m for m in body["by_model"] if m["model"] == "anthropic:claude-unpriced-9")
+    assert unp_model["unpriced"] is True and unp_model["cost_micros"] == 100_000
+    assert len(body["trend"]) == 6
+    assert [t["month"] for t in body["trend"][-2:]] == [prev_ym, body["month"]]
+    assert body["trend"][-2]["cost_micros"] - before["trend"][-2]["cost_micros"] == 250_000
+    assert body["trend"][-1]["cost_micros"] == body["total_micros"]
+
+    # Filtering to previous month returns that month's totals.
+    prev_res = await owner_client.get(f"/api/admin/usage?month={prev_ym}")
+    assert prev_res.status_code == 200
+    assert prev_res.json()["total_micros"] - before["trend"][-2]["cost_micros"] == 250_000
+    assert any(m["model"] == OPUS for m in prev_res.json()["by_model"])
+
+    # Invalid month returns 400.
+    assert (await owner_client.get("/api/admin/usage?month=bad")).status_code == 400
+
+    # CSV export neutralizes leading '=' formula injection and contains no chat/file content.
+    csv_res = await owner_client.get("/api/admin/usage.csv")
+    assert csv_res.status_code == 200
+    rows_csv = list(csv.reader(io.StringIO(csv_res.text)))
+    assert rows_csv[0][:4] == ["month", "kind", "name", "email_or_provider"]
+    assert any(r[1] == "person" and r[2] == "'=SUM(1,2)" and r[10] == "100000" for r in rows_csv)
+    assert any(r[1] == "model" and r[2] == "anthropic:claude-unpriced-9" for r in rows_csv)
+
+
+async def test_admin_prices_edit_and_reset(client, user, owner_client):
+    from acf.db import AdminEvent
+
+    await use_model(client, "anthropic:claude-unpriced-2")
+    await send(client, await new_chat(client), "hello")
+    assert rows(user["id"])[-1].unpriced is True
+
+    listing = await owner_client.get("/api/admin/prices")
+    assert listing.status_code == 200
+    by_key = {m["model"]: m for m in listing.json()["models"]}
+    assert by_key["anthropic:claude-unpriced-2"]["unpriced"] is True
+    assert by_key["anthropic:claude-unpriced-2"]["custom"] is False
+    assert by_key[OPUS]["unpriced"] is False and by_key[OPUS]["custom"] is False
+
+    # Set a price for the unpriced model; subsequent calls use it and are no longer flagged unpriced.
+    put_res = await owner_client.put(
+        "/api/admin/prices",
+        json={
+            "model": "anthropic:claude-unpriced-2",
+            "input_micros": 100_000,
+            "output_micros": 200_000,
+            "cache_read_micros": 10_000,
+            "cache_write_micros": 125_000,
+        },
+    )
+    assert put_res.status_code == 200
+    updated = {m["model"]: m for m in put_res.json()["models"]}["anthropic:claude-unpriced-2"]
+    assert updated["unpriced"] is False and updated["custom"] is True and updated["input_micros"] == 100_000
+
+    await send(client, await new_chat(client), "second hello")
+    latest = rows(user["id"])[-1]
+    assert latest.unpriced is False
+    expected = cost_micros(Price(100_000, 200_000, 10_000, 125_000), tokens(latest))
+    assert latest.cost_micros == expected
+
+    # Reset removes the override cleanly and rejects resetting an unoverridden model.
+    assert (await owner_client.delete("/api/admin/prices?model=anthropic:claude-unpriced-2")).status_code == 200
+    assert (await owner_client.delete("/api/admin/prices?model=anthropic:claude-unpriced-2")).status_code == 404
+    assert (
+        await client.put(
+            "/api/admin/prices",
+            json={
+                "model": OPUS,
+                "input_micros": 1,
+                "output_micros": 1,
+                "cache_read_micros": 1,
+                "cache_write_micros": 1,
+            },
+        )
+    ).status_code == 403
+
+    with session_scope() as db:
+        actions = [e.action for e in db.scalars(select(AdminEvent).order_by(AdminEvent.id)).all()]
+    assert actions[-2:] == ["price_changed", "price_reset"]

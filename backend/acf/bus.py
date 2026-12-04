@@ -106,6 +106,9 @@ class Feed:
             self.unlisten(q)
 
 
+HITS_MAX = 50_000  # rate-limit windows one process keeps (LocalBus); Redis expires its own
+
+
 class LocalBus:
     """Everything in this process. Correct for one process only."""
 
@@ -120,6 +123,7 @@ class LocalBus:
         self._used: dict[int, float] = {}
         self._seen: dict[str, tuple[float, float]] = {}  # name -> (first seen, forget after), monotonic seconds
         self._hits: dict[str, tuple[int, float]] = {}  # name -> (count, window ends), monotonic seconds
+        self._hits_swept = 0.0
 
     async def start(self) -> None:
         pass
@@ -250,15 +254,25 @@ class LocalBus:
 
     # -- hits: rate limits
     async def hits(self, name: str, window: float, add: int = 1) -> int:
-        """Count `add` hits of `name` (0 only reads) and return the count in its window: a window starts at the
-        first hit and lasts `window` seconds, by one clock (Redis's, for RedisBus)."""
+        """Count `add` hits of `name` (0 only reads, and keeps nothing) and return the count in its window: a
+        window starts at the first hit and lasts `window` seconds, by one clock (Redis's, for RedisBus)."""
         now = time.monotonic()
-        if len(self._hits) > 10_000:  # every address and token that tried: drop the windows that are over
-            self._hits = {k: v for k, v in self._hits.items() if v[1] > now}
-        count, ends = self._hits.get(name, (0, 0.0))
+        hits = self._hits  # in the order their windows started, so the oldest are first
+        if now - self._hits_swept >= 1:  # drop windows that are over, at most once a second, oldest first
+            self._hits_swept = now
+            while hits:
+                first = next(iter(hits))
+                if hits[first][1] > now:
+                    break
+                del hits[first]
+        count, ends = hits.get(name, (0, 0.0))
         if ends <= now:
+            hits.pop(name, None)
             count, ends = 0, now + window
-        self._hits[name] = (count + add, ends)
+        if add:
+            hits[name] = (count + add, ends)
+            if len(hits) > HITS_MAX:  # many clients at once: forget the oldest window
+                del hits[next(iter(hits))]
         return count + add
 
 
@@ -271,8 +285,9 @@ _SIGHT = (
     "redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[1]) "
     "return tonumber(redis.call('get', KEYS[1])) - redis.call('pttl', KEYS[1])"
 )
-# A hit counter whose window starts with its first hit (the key then gets its expiry).
+# A hit counter whose window starts with its first hit (the key then gets its expiry). Adding 0 only reads.
 _HIT = (
+    "if ARGV[1] == '0' then return tonumber(redis.call('get', KEYS[1]) or '0') end "
     "local n = redis.call('incrby', KEYS[1], ARGV[1]) "
     "if redis.call('pttl', KEYS[1]) < 0 then redis.call('pexpire', KEYS[1], ARGV[2]) end "
     "return n"

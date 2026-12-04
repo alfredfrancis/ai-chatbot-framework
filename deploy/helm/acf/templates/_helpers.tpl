@@ -218,6 +218,8 @@ password in a URL from being guessed offline. */ -}}
 {{- range $name, $_ := $v.env -}}
 {{- if not (regexMatch $envName $name) -}}
 {{- fail (printf "env: %q isn't a variable name (letters, digits and _, not starting with a digit)" $name) -}}
+{{- else if eq $name "FORWARDED_ALLOW_IPS" -}}
+{{- fail "env: set trustedProxies instead of FORWARDED_ALLOW_IPS" -}}
 {{- else if has $name $managed -}}
 {{- fail (printf "env: the chart sets %s itself (see values.yaml)" $name) -}}
 {{- else if has $name $secrets -}}
@@ -225,7 +227,9 @@ password in a URL from being guessed offline. */ -}}
 {{- end -}}
 {{- end -}}
 {{- range $v.extraEnv -}}
-{{- if has .name $managed -}}
+{{- if eq .name "FORWARDED_ALLOW_IPS" -}}
+{{- fail "extraEnv: set trustedProxies instead of FORWARDED_ALLOW_IPS" -}}
+{{- else if has .name $managed -}}
 {{- fail (printf "extraEnv: the chart sets %s itself (see values.yaml)" .name) -}}
 {{- else if and (has .name $secrets) (not (dig "valueFrom" "secretKeyRef" "" .)) -}}
 {{- fail (printf "extraEnv: %s is a secret: give it as valueFrom.secretKeyRef" .name) -}}

@@ -243,6 +243,8 @@ async def test_the_first_owner_is_chosen_at_startup(fresh_db, monkeypatch):
     with session_scope() as db:
         u = db.query(User).filter_by(email="newer@example.com").one()
         assert u.role == "owner" and u.disabled_at is None
+        reactivated = db.query(AdminEvent).filter_by(target_user_id=u.id, action="reactivated").one()
+        assert reactivated.actor_id is None and reactivated.details == {"target": "newer@example.com", "by": "server"}
 
 
 async def test_the_first_account_on_a_server_is_its_owner(fresh_db, client):

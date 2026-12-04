@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import email
+import re
 import ssl
 import time
 from dataclasses import dataclass
@@ -243,13 +245,12 @@ async def test_every_input_is_bounded(people, clients):
         {"token": token, "name": "n" * 201, "password": "pass word 1"},
     ):
         assert (await guest.post("/api/invites/accept", json=body)).status_code == 422, body
-    assert (await admin.client.put("/api/admin/signin", json={"allowed_domains": ["a.com"] * 51})).status_code == 422
-    r = await admin.client.put("/api/admin/signin", json={"allowed_domains": ["d" * 254]})
-    assert r.status_code == 422
+    assert (await admin.client.post("/api/admin/signin/domains", json={"domain": "d" * 255})).status_code == 422
+    assert (await admin.client.post("/api/admin/signin/domains", json={"domain": ""})).status_code == 422
 
 
 async def test_trying_links_is_rate_limited(people, clients):
-    """Per token, every try counts; per client address, only links that don't work count."""
+    """Per known token, every try counts; per client address, only links that match nothing count."""
     from acf import invites
 
     admin = await people("admin")
@@ -260,15 +261,56 @@ async def test_trying_links_is_rate_limited(people, clients):
     r = await guest.post("/api/invites/lookup", json={"token": token})
     assert r.status_code == 429 and r.json()["detail"] == invites.TOO_MANY
 
-    good = token_of((await invite(admin, address()))["link"])
-    assert (await guest.post("/api/invites/lookup", json={"token": good})).status_code == 200  # good links don't add up
     for i in range(invites.ADDRESS_FAILURES):
         assert (await guest.post("/api/invites/lookup", json={"token": f"guess-{i}"})).status_code == 404
-    r = await guest.post("/api/invites/accept", json={"token": good, "password": "pass word 1"})
-    assert r.status_code == 429  # this address is refused, even with a good link, until the window ends
+    assert (await guest.post("/api/invites/lookup", json={"token": "one-more-guess"})).status_code == 429
     bus.use(bus.LocalBus())  # a new window (test_bus covers windows ending)
+    assert (await guest.post("/api/invites/lookup", json={"token": "one-more-guess"})).status_code == 404
+
+
+async def test_used_links_never_count_and_good_links_always_work(people, clients):
+    """A whole office behind one address: old links (used, cancelled, expired) don't count against it, and once
+    unknown links have used up its tries, a pending invite's link still works."""
+    from acf import invites
+
+    admin = await people("admin")
+    guest = clients()
+    made = await invite(admin, address())
+    assert (await admin.client.delete(f"/api/admin/invites/{made['invite']['id']}")).status_code == 200
+    for _ in range(invites.TOKEN_TRIES):
+        r = await guest.post("/api/invites/lookup", json={"token": token_of(made["link"])})
+        assert r.status_code == 410
+    good = token_of((await invite(admin, address()))["link"])
+    for i in range(invites.ADDRESS_FAILURES):
+        assert (await guest.post("/api/invites/lookup", json={"token": f"guess-{i}"})).status_code == 404, i
+    assert (await guest.post("/api/invites/lookup", json={"token": "guess-again"})).status_code == 429
+    assert (await guest.post("/api/invites/lookup", json={"token": good})).status_code == 200
     r = await guest.post("/api/invites/accept", json={"token": good, "password": "pass word 1"})
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
+
+
+class CountingBus(bus.LocalBus):
+    """Records every name a hit is counted under: what a shared Redis would keep."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.counted: list[str] = []
+
+    async def hits(self, name: str, window: float, add: int = 1) -> int:
+        if add:
+            self.counted.append(name)
+        return await super().hits(name, window, add)
+
+
+async def test_random_tokens_from_one_client_keep_nothing_once_refused(clients):
+    from acf import invites
+
+    counting = CountingBus()
+    bus.use(counting)
+    guest = clients()
+    codes = [(await guest.post("/api/invites/lookup", json={"token": f"random-{i}"})).status_code for i in range(60)]
+    assert codes == [404] * invites.ADDRESS_FAILURES + [429] * (60 - invites.ADDRESS_FAILURES)
+    assert counting.counted == ["invite-failures:127.0.0.1"] * invites.ADDRESS_FAILURES  # no name per token
 
 
 # ------------------------------------------------------------------ email
@@ -358,51 +400,406 @@ def test_smtp_settings_are_checked_at_startup(monkeypatch):
 # ------------------------------------------------------------------ sign-up domains
 
 
-async def test_admins_set_the_domains_that_may_sign_up(people, domains):
-    admin = await people("admin")
+@pytest.fixture
+def email_on(monkeypatch):
+    """Email is set up (the tests that use this send nothing)."""
+    monkeypatch.setattr(config.settings, "smtp_host", "127.0.0.1")
+    monkeypatch.setattr(config.settings, "smtp_from", "acf@example.com")
+
+
+DOMAINS = "/api/admin/signin/domains"
+
+
+async def test_admins_add_and_remove_domains_one_at_a_time(people, domains, email_on):
+    admin, other = await people("admin"), await people("admin")
     assert (await admin.client.get("/api/admin/signin")).json() == {
         "signup": "open",
         "allowed_domains": [],
-        "email": False,
+        "email": True,
+        "allow_signup": True,
+        "sso": {"enabled": False, "issuer": "", "client_id": "", "has_secret": False, "name": "", "sso_only": False},
     }
-    r = await admin.client.put("/api/admin/signin", json={"allowed_domains": [" Acme.COM ", "@acme.co.uk", "acme.com"]})
+    r = await admin.client.post(DOMAINS, json={"domain": " @Acme.COM "})
     assert r.status_code == 200, r.text
-    assert r.json()["allowed_domains"] == ["acme.com", "acme.co.uk"] and r.json()["signup"] == "domains"
+    assert r.json()["allowed_domains"] == ["acme.com"] and r.json()["signup"] == "domains"
+    # Another admin, whose page still shows no domains, adds one: the first stays.
+    r = await other.client.post(DOMAINS, json={"domain": "acme.co.uk"})
+    assert r.json()["allowed_domains"] == ["acme.com", "acme.co.uk"]
+    r = await admin.client.post(DOMAINS, json={"domain": "acme.com"})
+    assert r.json()["allowed_domains"] == ["acme.com", "acme.co.uk"]
     with session_scope() as db:
         last = db.query(AdminEvent).order_by(AdminEvent.id.desc()).first()
-        assert last.action == "signup_domains_changed" and last.actor_id == admin.id
-        assert last.details["to"] == "acme.com, acme.co.uk"
+        assert last.action == "signup_domains_changed" and last.actor_id == other.id
+        assert (last.details["from"], last.details["to"]) == ("acme.com", "acme.com, acme.co.uk")
     for bad in ("*.acme.com", "acme", "http://acme.com", "a b.com", "-acme.com"):
-        r = await admin.client.put("/api/admin/signin", json={"allowed_domains": [bad]})
+        r = await admin.client.post(DOMAINS, json={"domain": bad})
         assert r.status_code == 400 and "isn't a domain" in r.json()["detail"], bad
-    r = await admin.client.put("/api/admin/signin", json={"allowed_domains": []})
-    assert r.json()["signup"] == "open"
+
+    r = await other.client.delete(f"{DOMAINS}/acme.com")
+    assert r.status_code == 200 and r.json()["allowed_domains"] == ["acme.co.uk"]
+    r = await admin.client.delete(f"{DOMAINS}/ACME.com")  # removed already: nothing changes
+    assert r.status_code == 200 and r.json()["allowed_domains"] == ["acme.co.uk"]
+    r = await admin.client.delete(f"{DOMAINS}/acme.co.uk")
+    assert r.json() == {
+        "signup": "open",
+        "allowed_domains": [],
+        "email": True,
+        "allow_signup": True,
+        "sso": {"enabled": False, "issuer": "", "client_id": "", "has_secret": False, "name": "", "sso_only": False},
+    }
 
 
-async def test_sign_up_follows_the_domains_and_allow_signup(people, clients, domains, monkeypatch):
+async def test_domains_need_email(people, domains):
+    """Sign-up by domain confirms each address by email. Without email set up no domain can be added, and
+    domains listed before close sign-ups rather than let anyone in."""
+    admin = await people("admin")
+    r = await admin.client.post(DOMAINS, json={"domain": "acme.com"})
+    assert r.status_code == 409 and "ACF_SMTP_HOST" in r.json()["detail"], r.text
+    domains("acme.com")
+    assert (await admin.client.get("/api/admin/signin")).json()["signup"] == "closed"
+    assert (await admin.client.get("/api/auth/config")).json()["signup"] == "closed"
+    r = await admin.client.post("/api/auth/signup", json={"email": address(domain="acme.com"), "password": PASSWORD})
+    assert r.status_code == 403 and "Ask an admin for an invite" in r.json()["detail"]
+    assert (await admin.client.delete(f"{DOMAINS}/acme.com")).status_code == 200  # removing always works
+
+
+def mailed_link(smtp: FakeSMTP, to: str) -> str:
+    [mail] = [m for m in smtp.mails if m.recipients == [to]]
+    body = email.message_from_string(mail.data).get_payload(decode=True).decode()
+    return re.search(r"http\S+", body).group(0)
+
+
+def confirm_token(link: str) -> str:
+    assert link.startswith(f"{config.settings.public_url}/confirm#"), link
+    return link.split("#", 1)[1]
+
+
+async def sign_up(clients, e: str, password: str = PASSWORD, name: str = "N") -> httpx.Response:
+    return await clients().post("/api/auth/signup", json={"email": e, "password": password, "name": name})
+
+
+async def test_a_domain_sign_up_makes_the_account_only_once_the_address_is_confirmed(people, clients, domains, smtp):
     admin = await people("admin")  # the server has accounts: the first-account rule doesn't apply
     domains("acme.com")
+    joiner = address(domain="acme.com")
+    guest = clients()
+    r = await guest.post("/api/auth/signup", json={"email": joiner.upper(), "password": PASSWORD, "name": "Ceo"})
+    assert r.status_code == 200, r.text
+    assert "user" not in r.json() and r.json()["confirm"]["email"] == joiner
+    assert (await guest.get("/api/auth/me")).status_code == 401  # no account yet, so not signed in
+    with session_scope() as db:
+        assert db.query(User).filter_by(email=joiner).first() is None
+        row = db.query(Invite).filter_by(email=joiner).one()
+        assert row.expires_at - row.created_at == timedelta(hours=24) and row.created_by is None
+        assert row.password_hash.startswith("scrypt$") and PASSWORD not in row.password_hash
 
-    async def sign_up(e: str) -> httpx.Response:
-        return await clients().post("/api/auth/signup", json={"email": e, "password": PASSWORD, "name": "N"})
+    [mail] = smtp.mails
+    msg = email.message_from_string(mail.data)
+    assert mail.recipients == [joiner] and msg["Subject"] == "Confirm your email address for AI Chatbot Framework"
+    assert "Ceo" not in mail.data  # nothing the person typed goes into an email the server sends
+    token = confirm_token(mailed_link(smtp, joiner))
+    assert len(token) >= 43 and row.token_hash != token
+    pending = (await admin.client.get("/api/admin/invites")).json()["invites"]
+    assert joiner not in [i["email"] for i in pending]  # a sign-up isn't an invite
+
+    looked = await clients().post("/api/invites/lookup", json={"token": token})
+    assert looked.status_code == 200, looked.text
+    assert looked.json() | {"expires_at": None} == {
+        "kind": "signup",
+        "email": joiner,
+        "name": "Ceo",
+        "role": "member",
+        "invited_by": None,
+        "expires_at": None,
+    }
+    # Opening the link isn't enough: it takes the password chosen at sign-up, so a sign-up someone else
+    # started for this address can't be confirmed by its owner clicking the link.
+    r = await guest.post("/api/invites/accept", json={"token": token, "password": "not the password"})
+    assert r.status_code == 403 and r.json()["detail"] == "That isn't the password you chose when you signed up."
+    r = await guest.post("/api/invites/accept", json={"token": token, "password": PASSWORD, "name": "Other"})
+    assert r.status_code == 200, r.text
+    assert r.json()["user"] | {"id": 0} == {
+        "id": 0,
+        "email": joiner,
+        "name": "Ceo",
+        "role": "member",
+        "must_change_password": False,
+    }
+    assert (await guest.get("/api/auth/me")).json()["user"]["email"] == joiner  # signed in
+    again = await clients().post("/api/invites/accept", json={"token": token, "password": PASSWORD})
+    assert again.status_code == 410 and again.json()["detail"] == "This address is already confirmed. Sign in instead."
+    assert (await clients().post("/api/auth/login", json={"email": joiner, "password": PASSWORD})).status_code == 200
+
+
+async def test_signing_up_as_someone_else_doesnt_squat_their_address(people, clients, domains, smtp):
+    admin = await people("admin")
+    domains("acme.com")
+    ceo = address("ceo", domain="acme.com")
+    assert (await sign_up(clients, ceo, password="the attacker's")).status_code == 200
+    made = await invite(admin, ceo)  # the real person's invite still works
+    r = await clients().post("/api/invites/accept", json={"token": token_of(made["link"]), "password": "pass word 1"})
+    assert r.status_code == 200, r.text
+    # The attacker's sign-up is now for an address with an account.
+    attackers = {"token": confirm_token(mailed_link(smtp, ceo)), "password": "the attacker's"}
+    assert (await clients().post("/api/invites/accept", json=attackers)).status_code == 409
+
+
+async def test_sign_up_follows_the_domains_and_allow_signup(people, clients, domains, smtp, monkeypatch):
+    from acf import invites
+
+    admin = await people("admin")
+    domains("acme.com")
 
     config_now = (await clients().get("/api/auth/config")).json()
     assert config_now["signup"] == "domains" and config_now["allowed_domains"] == ["acme.com"]
-    assert (await sign_up(address(domain="ACME.com"))).status_code == 200  # any case
+    assert (await sign_up(clients, address(domain="ACME.com"))).json()["confirm"]  # any case
     for refused in (address(domain="eu.acme.com"), address(domain="acme.com.evil.com"), address(domain="gmail.com")):
-        r = await sign_up(refused)
+        r = await sign_up(clients, refused)
         assert r.status_code == 403, refused
         assert r.json()["detail"] == "Only email addresses at acme.com can sign up here. Ask an admin for an invite."
+    taken = address(domain="acme.com")
+    with session_scope() as db:
+        db.add(User(email=taken, name="", password_hash="x"))
+    r = await sign_up(clients, taken)
+    assert r.status_code == 409 and r.json()["detail"] == "An account with this email already exists"
+    assert len(smtp.mails) == 1
+
+    # The domain is removed before the link is opened: the sign-up no longer works.
+    late = address(domain="acme.com")
+    await sign_up(clients, late)
+    domains("other.com")
+    r = await clients().post("/api/invites/lookup", json={"token": confirm_token(mailed_link(smtp, late))})
+    assert r.status_code == 410 and r.json()["detail"] == invites.SIGNUPS_CLOSED
 
     monkeypatch.setattr(config.settings, "allow_signup", False)  # closed: invites only, whatever the domains say
     assert (await clients().get("/api/auth/config")).json()["signup"] == "closed"
-    r = await sign_up(address(domain="acme.com"))
+    r = await sign_up(clients, address(domain="other.com"))
     assert r.status_code == 403 and "Ask an admin for an invite" in r.json()["detail"]
     made = await invite(admin, address(domain="gmail.com"))
     r = await clients().post("/api/invites/accept", json={"token": token_of(made["link"]), "password": "pass word 1"})
     assert r.status_code == 200
 
     monkeypatch.setattr(config.settings, "allow_signup", True)
-    domains()  # open with no domains: anyone, as before
+    domains()  # open with no domains: anyone, at once, as before
     assert (await clients().get("/api/auth/config")).json()["signup"] == "open"
-    assert (await sign_up(address(domain="gmail.com"))).status_code == 200
+    r = await sign_up(clients, address(domain="gmail.com"))
+    assert r.status_code == 200 and r.json()["user"]["role"] == "member"
+    assert len(smtp.mails) == 2
+
+
+async def test_sign_up_emails_are_rate_limited(people, clients, domains, smtp):
+    from acf import invites
+
+    await people("admin")
+    domains("acme.com")
+    target = address(domain="acme.com")
+    for _ in range(invites.SIGNUP_EMAILS):
+        assert (await sign_up(clients, target)).status_code == 200
+    r = await sign_up(clients, target)
+    assert r.status_code == 429 and r.json()["detail"] == invites.TOO_MANY
+    assert len(smtp.mails) == invites.SIGNUP_EMAILS
+    sent = len(smtp.mails)
+    for _ in range(invites.SIGNUP_ADDRESS - sent):
+        assert (await sign_up(clients, address(domain="acme.com"))).status_code == 200
+    assert (await sign_up(clients, address(domain="acme.com"))).status_code == 429  # this client address
+    assert len(smtp.mails) == invites.SIGNUP_ADDRESS
+
+
+async def test_a_failed_confirmation_email_says_so(people, clients, domains, smtp):
+    await people("admin")
+    domains("acme.com")
+    smtp.refuse = True
+    r = await sign_up(clients, address(domain="acme.com"))
+    assert r.status_code == 503 and "Couldn't send" in r.json()["detail"]
+
+
+# ------------------------------------------------------------------ an invite needs its inviter's access
+
+
+async def test_an_invite_stops_working_when_its_inviter_loses_the_right_to_make_it(people, clients):
+    owner, admin = await people("owner"), await people("admin")
+    by_admin = token_of((await invite(admin, address()))["link"])
+    by_owner = token_of((await invite(owner, address(), role="admin"))["link"])
+    gone = await people("admin")
+    by_gone = token_of((await invite(gone, address()))["link"])
+
+    def change(uid: int, **values) -> None:  # straight in the database: the invite itself is untouched
+        with session_scope() as db:
+            for k, v in values.items():
+                setattr(db.get(User, uid), k, v)
+
+    change(admin.id, disabled_at=utcnow())
+    change(owner.id, role="admin")
+    with session_scope() as db:
+        db.delete(db.get(User, gone.id))
+    for token in (by_admin, by_owner, by_gone):
+        for path in ("/api/invites/lookup", "/api/invites/accept"):
+            r = await clients().post(path, json={"token": token, "password": "pass word 1"})
+            assert r.status_code == 410, (path, r.text)
+            assert r.json()["detail"] == "This invite is no longer valid. Ask an admin for a new one."
+    change(admin.id, disabled_at=None)
+    assert (await clients().post("/api/invites/lookup", json={"token": by_admin})).status_code == 200
+
+
+async def test_deactivating_deleting_or_demoting_an_inviter_revokes_their_invites(people, clients):
+    owner, deputy = await people("owner"), await people("owner")
+    leaving, demoted, removed = await people("admin"), await people("admin"), await people("admin")
+    links = {}
+    for who in (deputy, leaving, demoted, removed):
+        links[who.id, "member"] = await invite(who, address())
+    links[deputy.id, "admin"] = await invite(deputy, address(), role="admin")
+
+    async def pending() -> set[str]:
+        return {i["email"] for i in (await owner.client.get("/api/admin/invites")).json()["invites"]}
+
+    assert (await owner.client.post(f"/api/admin/users/{leaving.id}/deactivate")).status_code == 200
+    assert (await owner.client.put(f"/api/admin/users/{demoted.id}/role", json={"role": "member"})).status_code == 200
+    r = await owner.client.request("DELETE", f"/api/admin/users/{removed.id}", json={"confirm": removed.email})
+    assert r.status_code == 200
+    # An owner who becomes an admin keeps their member invites; their admin invite goes.
+    assert (await owner.client.put(f"/api/admin/users/{deputy.id}/role", json={"role": "admin"})).status_code == 200
+
+    left = await pending()
+    assert links[deputy.id, "member"]["invite"]["email"] in left
+    for key in ((leaving.id, "member"), (demoted.id, "member"), (removed.id, "member"), (deputy.id, "admin")):
+        e = links[key]["invite"]["email"]
+        assert e not in left, key
+        r = await clients().post("/api/invites/lookup", json={"token": token_of(links[key]["link"])})
+        assert r.status_code == 410 and "cancelled" in r.json()["detail"]
+    with session_scope() as db:
+        reasons = {
+            e.details["target"]: e.details.get("reason")
+            for e in db.query(AdminEvent).filter_by(action="invite_revoked")
+            if e.actor_id == owner.id
+        }
+    assert reasons == {
+        links[leaving.id, "member"]["invite"]["email"]: "the person who invited them was deactivated",
+        links[demoted.id, "member"]["invite"]["email"]: "the person who invited them is no longer an admin",
+        links[removed.id, "member"]["invite"]["email"]: "the person who invited them was deleted",
+        links[deputy.id, "admin"]["invite"]["email"]: "the person who invited them is no longer an owner",
+    }
+
+
+# ------------------------------------------------------------------ races
+
+
+async def test_revoking_an_invite_accepted_meanwhile_says_so(people, clients):
+    from acf import admin as admin_mod
+    from acf import invites
+
+    admin = await people("admin")
+    made = await invite(admin, address())
+    with session_scope() as db:
+        stale = db.get(Invite, made["invite"]["id"])  # read while still pending...
+        assert stale.accepted_at is None
+        r = await clients().post(
+            "/api/invites/accept", json={"token": token_of(made["link"]), "password": "pass word 1"}
+        )
+        assert r.status_code == 200  # ...accepted and committed meanwhile...
+        with pytest.raises(admin_mod.Refused) as refused:
+            invites.revoke(db, db.get(User, admin.id), made["invite"]["id"])  # ...then revoked
+        assert refused.value.status == 409
+    with session_scope() as db:
+        row = db.get(Invite, made["invite"]["id"])
+        assert row.accepted_at is not None and row.revoked_at is None
+
+
+async def test_an_accept_that_loses_to_a_revoke_says_cancelled(people, clients, monkeypatch):
+    from acf import invites
+
+    admin = await people("admin")
+    made = await invite(admin, address())
+    find = invites.find
+
+    def find_then_revoke(db, token):
+        inv = find(db, token)
+        with session_scope() as other:  # an admin revokes it between the check and the claim
+            other.get(Invite, inv.id).revoked_at = utcnow()
+        return inv
+
+    monkeypatch.setattr(invites, "find", find_then_revoke)
+    r = await clients().post("/api/invites/accept", json={"token": token_of(made["link"]), "password": "pass word 1"})
+    assert r.status_code == 410 and r.json()["detail"] == invites.REFUSAL["revoked"]
+
+
+async def test_two_invites_for_one_address_at_once_leave_one_pending(people, monkeypatch):
+    import threading
+
+    from acf import invites
+
+    owner = await people("owner")
+    e = address()
+    both = threading.Barrier(2)
+    pending = invites._pending
+
+    def meet_then_read(db):  # each create reads the pending invites at the same moment, if nothing stops it
+        try:
+            both.wait(timeout=1)
+        except threading.BrokenBarrierError:
+            pass
+        return pending(db)
+
+    monkeypatch.setattr(invites, "_pending", meet_then_read)
+    made = await asyncio.gather(*(owner.client.post("/api/admin/invites", json={"email": e}) for _ in range(2)))
+    assert [r.status_code for r in made] == [200, 200]
+    monkeypatch.setattr(invites, "_pending", pending)
+    assert [i["email"] for i in (await owner.client.get("/api/admin/invites")).json()["invites"]].count(e) == 1
+
+
+async def test_a_sign_up_racing_an_invite_for_its_address_is_refused_not_an_error(clients, monkeypatch):
+    """Between sign-up's check that the address is free and its insert, an accepted invite makes the account."""
+    from acf import db as database
+    from acf.api import routes
+
+    if database._engine.dialect.name == "sqlite":
+        pytest.skip("SQLite lets one writer in at a time: sign-up holds it from its check to its insert")
+    e = address()
+    hash_password = routes.hash_password
+
+    def hash_then_race(password: str) -> str:
+        with session_scope() as other:
+            other.add(User(email=e, name="", password_hash="x"))
+        return hash_password(password)
+
+    monkeypatch.setattr(routes, "hash_password", hash_then_race)
+    r = await sign_up(clients, e)
+    assert r.status_code == 409, r.text
+
+
+# ------------------------------------------------------------------ addresses
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "a@x.com,b",
+        "a@x.com,b@y.com",
+        "a@x.com, b@y.com",
+        "<a@x.com>",
+        '"a"@x.com',
+        "a(b)@x.com",
+        "a;b@x.com",
+        "a\x00@x.com",
+        "a@x.com\r\nBcc: z@y.com",
+        "a@x..com",
+        "a@-x.com",
+    ],
+)
+async def test_an_address_has_only_the_characters_an_address_may_have(people, raw):
+    from acf.auth import normal_email
+
+    assert normal_email(raw) is None
+    admin = await people("admin")
+    r = await admin.client.post("/api/admin/invites", json={"email": raw})
+    assert r.status_code == 400, r.text
+
+
+def test_ordinary_addresses_are_fine():
+    from acf.auth import normal_email
+
+    for raw, want in [
+        (" Ann.Lee+ai@Acme.CO.uk ", "ann.lee+ai@acme.co.uk"),
+        ("o'brien@acme.com", "o'brien@acme.com"),
+        ("x_y-z@mail.acme-corp.com", "x_y-z@mail.acme-corp.com"),
+    ]:
+        assert normal_email(raw) == want

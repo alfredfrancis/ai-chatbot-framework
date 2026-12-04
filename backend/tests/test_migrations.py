@@ -206,6 +206,35 @@ def test_0009_adds_invites_and_keeps_every_row(dialect, tmp_path, request):
     engine.dispose()
 
 
+def test_0012_backfills_current_month_spend_months(tmp_path):
+    """0012 creates spend_months and backfills the current month's billed usage_events."""
+    from datetime import UTC, datetime
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'spend.db'}")
+    cfg = _config()
+    now = datetime.now(UTC).replace(tzinfo=None)
+    month_key = f"{now.year:04d}-{now.month:02d}"
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0011")
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_events (org_id, user_id, at, source, provider, model, input_tokens, "
+                "output_tokens, cache_read_tokens, cache_write_tokens, cost_micros, estimated, billed, unpriced) "
+                "VALUES "
+                "(1, 10, :now, 'chat', 'anthropic', 'm', 1, 1, 0, 0, 1200, 0, 1, 0), "
+                "(1, 10, :now, 'chat', 'anthropic', 'm', 1, 1, 0, 0, 300, 0, 1, 0), "
+                "(1, 10, :now, 'chat', 'anthropic', 'm', 1, 1, 0, 0, 9999, 0, 0, 0), "
+                "(1, 10, '2020-01-01 00:00:00', 'chat', 'anthropic', 'm', 1, 1, 0, 0, 5000, 0, 1, 0)"
+            ),
+            {"now": now},
+        )
+        command.upgrade(cfg, "0012")
+        rows = conn.execute(sa.text("SELECT user_id, month, org_id, cost_micros FROM spend_months")).all()
+        assert [tuple(r) for r in rows] == [(10, month_key, 1, 1500)]
+    engine.dispose()
+
+
 def test_acf_migrate_refuses_to_run_without_the_key_that_encrypted_the_database(tmp_path, monkeypatch):
     """0005 decrypts and re-encrypts users' keys: without ACF_SECRET_KEY acf-migrate stops with a message
     instead of making a key of its own (a container or Job has no data folder to keep it in)."""

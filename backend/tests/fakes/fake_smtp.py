@@ -144,3 +144,56 @@ def certificate(folder: Path) -> tuple[Path, ssl.SSLContext]:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert_file, key_file)
     return cert_file, ctx
+
+
+def main() -> None:
+    """Run FakeSMTP alongside a tiny HTTP control endpoint (GET /_mails, POST /_reset) for e2e tests."""
+    import argparse
+    import json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    p = argparse.ArgumentParser()
+    p.add_argument("--smtp-port", type=int, default=0)
+    p.add_argument("--http-port", type=int, default=9300)
+    args = p.parse_args()
+
+    fake = FakeSMTP()
+    if args.smtp_port and args.smtp_port != fake.port:
+        fake.close()
+        fake._server = _Server(("127.0.0.1", args.smtp_port), _Handler)
+        fake._server.fake = fake
+        threading.Thread(target=fake._server.serve_forever, daemon=True).start()
+
+    class Http(BaseHTTPRequestHandler):
+        def log_message(self, *_args) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            if self.path != "/_mails":
+                self.send_error(404)
+                return
+            payload = json.dumps(
+                {
+                    "smtp_port": fake.port,
+                    "mails": [{"sender": m.sender, "recipients": m.recipients, "data": m.data} for m in fake.mails],
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_POST(self) -> None:
+            if self.path == "/_reset":
+                fake.mails.clear()
+                self.send_response(200)
+                self.end_headers()
+                return
+            self.send_error(404)
+
+    ThreadingHTTPServer(("127.0.0.1", args.http_port), Http).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

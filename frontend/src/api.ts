@@ -21,7 +21,49 @@ export type Budget = {
 /** The company's budget settings (GET /admin/budgets); amounts in micro-dollars. */
 export type BudgetSettings = {
   default_budget_micros: number | null; company_cap_micros: number | null; allow_user_keys: boolean;
+  auto_approve_micros: number | null;
   company_spent_micros: number; timezone: string; month: string; resets_on: string; max_micros: number;
+};
+export type BudgetRequest = {
+  id: number; user_id: number; user_name: string; user_email: string; user_role: Role;
+  month: string; amount_micros: number; reason: string;
+  status: "pending" | "approved" | "declined"; auto_approved: boolean;
+  decided_by: string | null; decided_at: string | null; decision_note: string; created_at: string;
+  spent_micros?: number; allowance_micros?: number | null;
+};
+export type AppNotification = {
+  id: number; kind: string; title: string; body: string; link: string; read_at: string | null; created_at: string;
+};
+export type UsageModelRow = {
+  model: string; provider: string; id: string; cost_micros: number; calls: number;
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number;
+  unpriced_calls?: number; unpriced?: boolean;
+};
+export type MyUsage = {
+  month: string; month_start: string; month_end: string; total_micros: number; calls: number;
+  by_source: Record<string, number>; by_model: Record<string, number>; models: UsageModelRow[];
+};
+export type UsagePersonRow = {
+  user_id: number; name: string; email: string; role: Role; status: string;
+  cost_micros: number; calls: number; input_tokens: number; output_tokens: number;
+  cache_read_tokens: number; cache_write_tokens: number;
+};
+export type AdminUsage = {
+  month: string; month_start: string; month_end: string; timezone: string;
+  total_micros: number; calls: number; unpriced_calls: number; unpriced_models: string[];
+  by_person: UsagePersonRow[]; by_model: UsageModelRow[]; by_source: Record<string, number>;
+  trend: { month: string; cost_micros: number; calls: number }[];
+};
+export type PriceRates = {
+  input_micros: number; output_micros: number; cache_read_micros: number; cache_write_micros: number;
+};
+export type ModelPriceRow = {
+  model: string; provider: string; id: string; name: string; in_catalogue: boolean;
+  custom: boolean; unpriced: boolean;
+  input_micros: number | null; output_micros: number | null;
+  cache_read_micros: number | null; cache_write_micros: number | null;
+  default: PriceRates | null; fallback: PriceRates | null;
+  updated_at: string | null; updated_by: string | null;
 };
 export type AdminEvent = {
   id: number; at: string; action: string;
@@ -36,8 +78,10 @@ export type Invite = {
 };
 /** How people join: "open" (anyone), "domains" (addresses at allowed_domains), "closed" (invites only). */
 export type SignupMode = "open" | "domains" | "closed";
-export type SigninSettings = { signup: SignupMode; allowed_domains: string[]; email: boolean };
-export type Page<K extends string, T> = Record<K, T[]> & { total: number; offset: number; limit: number };
+export type SsoPublic = { enabled: boolean; name: string; only: boolean };
+export type SsoAdmin = { enabled: boolean; issuer: string; client_id: string; has_secret: boolean; name: string; sso_only: boolean };
+export type SigninSettings = { signup: SignupMode; allowed_domains: string[]; email: boolean; allow_signup: boolean; sso: SsoAdmin };
+export type Page<K extends string, T> = Record<K, T[]> & { total: number; offset: number; limit: number; budgets_on?: boolean };
 export type FileEntry = { name: string; path: string; type: "dir" | "file"; size?: number; items?: number };
 export type Artifact = { path: string; name: string; kind: "uploaded" | "produced"; size: number; modified_at: string };
 export type Skill = { name: string; description: string; path: string; files: number; builtin: boolean };

@@ -210,7 +210,9 @@ async def _work(
     )
     history: list[BaseMessage] = [HumanMessage(str(args["prompt"]))]
     text = ""
-    for _ in range(config.settings.max_agent_steps):
+    for step in range(config.settings.max_agent_steps):
+        if step > 0 and (blocked := await asyncio.to_thread(budget.stops, cfg)):
+            return failed(blocked.message())
         try:
             messages = [head, *history]
             async with traced(cfg, "subagent", messages) as done:

@@ -1,5 +1,24 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 import { nav, shot } from "./helpers";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const py = process.env.PYTHON ?? `${root}.venv/bin/python`;
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      srv.close(() => (addr && typeof addr === "object" ? resolve(addr.port) : reject(new Error("no port"))));
+    });
+  });
+}
 
 /** The main account from start-acf.sh is the server's owner. */
 async function signInAsOwner(page: Page) {
@@ -103,27 +122,91 @@ test("a revoked invite's link says it was cancelled", async ({ browser }) => {
   await expect(guest.getByRole("heading", { name: "Welcome back" })).toBeVisible();
 });
 
-test("sign-up limited to the company's domain: an allowed address joins, another is refused", async ({ browser }) => {
+test("without email configured, sign-in settings explain why domains need SMTP", async ({ browser }) => {
   const owner = await newPage(browser);
   await signInAsOwner(owner);
+  await owner.goto("/admin/people");
+  await owner.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Sign-in" }).click();
+  await expect(owner.getByRole("heading", { name: "Sign-in", level: 1 })).toBeVisible();
+  await expect(owner.getByTestId("signup-mode")).toContainText("Anyone who can open AI Chatbot Framework can create an account.");
+  await expect(owner.getByTestId("invite-emails")).toContainText("Off. Admins copy each invite link");
+  await expect(owner.getByLabel("Add an email domain")).toBeDisabled();
+  await expect(owner.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+  await expect(owner.locator("#domain-hint")).toContainText("Set up outgoing email (ACF_SMTP_HOST and ACF_SMTP_FROM)");
+  const refused = await owner.request.post("/api/admin/signin/domains", { data: { domain: "acme.test" } });
+  expect(refused.status()).toBe(409);
+
+  // A malformed %-escape in an invite URL shows an invalid-link message instead of a blank page.
+  const guest = await newPage(browser);
+  await guest.goto("/invite#%zz");
+  await expect(guest.getByRole("heading", { name: "This invite link isn't valid" })).toBeVisible();
+});
+
+test("sign-up limited to the company's domain confirms the email address before creating the account", async ({ browser }) => {
+  const smtpPort = await freePort();
+  const smtpHttpPort = await freePort();
+  const appPort = await freePort();
+  const dataDir = mkdtempSync(join(tmpdir(), "acf-e2e-smtp-"));
+  const procs: ChildProcess[] = [];
   try {
-    await owner.goto("/admin/people");
-    await owner.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Sign-in" }).click();
-    await expect(owner.getByRole("heading", { name: "Sign-in", level: 1 })).toBeVisible();
-    await expect(owner.getByTestId("signup-mode")).toContainText("Anyone who can open AI Chatbot Framework can create an account.");
-    await expect(owner.getByTestId("invite-emails")).toContainText("Off. Admins copy each invite link");
+    procs.push(
+      spawn(py, ["-m", "tests.fakes.fake_smtp", "--smtp-port", String(smtpPort), "--http-port", String(smtpHttpPort)], {
+        cwd: `${root}backend`,
+        stdio: "ignore",
+      }),
+    );
+    await expect.poll(() => fetch(`http://127.0.0.1:${smtpHttpPort}/_mails`).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+
+    const env = {
+      ...process.env,
+      ACF_DATA_DIR: dataDir,
+      ACF_FRONTEND_DIST: `${root}frontend/dist`,
+      ACF_SANDBOX: "local",
+      ACF_ALLOW_SIGNUP: "true",
+      ACF_ADMIN_EMAIL: "owner@example.com",
+      ACF_ADMIN_PASSWORD: "owner password",
+      ACF_ADMIN_NAME: "Olivia",
+      ACF_PUBLIC_URL: `http://127.0.0.1:${appPort}`,
+      ACF_SECRET_KEY: "e2e-secret-key-that-is-long-enough-0000",
+      ACF_SMTP_HOST: "127.0.0.1",
+      ACF_SMTP_PORT: String(smtpPort),
+      ACF_SMTP_TLS: "none",
+      ACF_SMTP_FROM: "acf@example.com",
+    };
+    procs.push(
+      spawn(py, ["-m", "uvicorn", "acf.main:app", "--host", "127.0.0.1", "--port", String(appPort), "--log-level", "warning"], {
+        cwd: `${root}backend`,
+        env,
+        stdio: "ignore",
+      }),
+    );
+    await expect.poll(() => fetch(`http://127.0.0.1:${appPort}/api/health`).then((r) => r.ok, () => false), { timeout: 30_000 }).toBe(true);
+
+    const baseURL = `http://127.0.0.1:${appPort}`;
+    const owner = await newPage(browser, { baseURL });
+    await signInAsOwner(owner);
+    await owner.goto("/admin/sign-in");
+    await expect(owner.getByTestId("invite-emails")).toContainText("On. Admins can email an invite link");
     await owner.getByLabel("Add an email domain").fill("@Acme.test");
     await owner.getByRole("button", { name: "Add", exact: true }).click();
-    await expect(owner.getByRole("status")).toHaveText("Added acme.test.");
+    await expect(owner.getByRole("region", { name: "Who can sign up" }).getByRole("status")).toHaveText("Added acme.test.");
     await expect(owner.getByRole("list", { name: "Allowed email domains" })).toHaveText(/@acme\.test/);
-    await expect(owner.getByTestId("signup-mode")).toContainText("People with an email address at one of these domains");
+    await expect(owner.getByTestId("signup-mode")).toContainText("after confirming it by email");
     await shot(owner, "signin-settings");
+
     await owner.getByLabel("Add an email domain").fill("*.acme.test");
     await owner.getByRole("button", { name: "Add", exact: true }).click();
     await expect(owner.getByRole("alert")).toHaveText("“*.acme.test” isn't a domain. Enter one like example.com.");
     await owner.getByLabel("Add an email domain").fill("");
 
-    const outsider = await newPage(browser);
+    // Removing the last domain asks for confirmation before opening sign-ups to anyone.
+    await owner.getByRole("button", { name: "Remove acme.test" }).click();
+    const dialog = owner.getByRole("dialog", { name: "Let anyone sign up?" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(owner.getByRole("list", { name: "Allowed email domains" })).toHaveText(/@acme\.test/);
+
+    const outsider = await newPage(browser, { baseURL });
     await outsider.goto("/");
     await outsider.getByRole("button", { name: "New here? Create an account" }).click();
     await expect(outsider.getByText("Use your email address at acme.test.")).toBeVisible();
@@ -134,15 +217,36 @@ test("sign-up limited to the company's domain: an allowed address joins, another
     await expect(outsider.getByRole("alert")).toHaveText("Only email addresses at acme.test can sign up here. Ask an admin for an invite.");
     await shot(outsider, "signup-refused");
 
-    await outsider.getByLabel("Email").fill(address("ACME.test"));
+    const colleague = address("acme.test").toUpperCase();
+    await outsider.getByLabel("Email").fill(colleague);
     await outsider.getByRole("button", { name: "Create account" }).click();
-    await expect(outsider.getByRole("heading", { name: /^Good (morning|afternoon|evening), Sam\.$/ })).toBeVisible();
+    await expect(outsider.getByRole("heading", { name: "Check your email" })).toBeVisible();
+    await expect(outsider.getByRole("status")).toContainText(colleague.toLowerCase());
+
+    const inbox = await (await fetch(`http://127.0.0.1:${smtpHttpPort}/_mails`)).json();
+    expect(inbox.mails).toHaveLength(1);
+    const link = (inbox.mails[0].data.match(/http:\/\/127\.0\.0\.1:\d+\/confirm#\S+/) ?? [])[0];
+    expect(link).toBeTruthy();
+
+    const confirm = await newPage(browser, { baseURL });
+    await confirm.goto(link);
+    await expect(confirm.getByRole("heading", { name: "Confirm your email" })).toBeVisible();
+    await expect(confirm.getByLabel("Email")).toHaveValue(colleague.toLowerCase());
+    await confirm.getByLabel("Password").fill("wrong password");
+    await confirm.getByRole("button", { name: "Confirm and create account" }).click();
+    await expect(confirm.getByRole("alert")).toHaveText("That isn't the password you chose when you signed up.");
+
+    await confirm.getByLabel("Password").fill("correct horse battery");
+    await confirm.getByRole("button", { name: "Confirm and create account" }).click();
+    await expect(confirm.getByRole("heading", { name: /^Good (morning|afternoon|evening), Sam\.$/ })).toBeVisible();
 
     await owner.getByRole("button", { name: "Remove acme.test" }).click();
-    await expect(owner.getByRole("status")).toHaveText("Removed acme.test.");
+    await owner.getByRole("dialog", { name: "Let anyone sign up?" }).getByRole("button", { name: "Remove domain" }).click();
+    await expect(owner.getByRole("region", { name: "Who can sign up" }).getByRole("status")).toHaveText("Removed acme.test.");
     await expect(owner.getByTestId("signup-mode")).toContainText("Anyone who can open");
   } finally {
-    await owner.request.put("/api/admin/signin", { data: { allowed_domains: [] } }); // other specs sign up freely
+    for (const p of procs) p.kill();
+    rmSync(dataDir, { recursive: true, force: true });
   }
 });
 

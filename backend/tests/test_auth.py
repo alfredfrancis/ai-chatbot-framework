@@ -96,6 +96,7 @@ async def test_admin_account_from_env(client, env):
         "has_users": True,
         "signup": "closed",
         "allowed_domains": [],
+        "sso": {"enabled": False, "name": "SSO", "only": False},
     }
     r = await client.post("/api/auth/signup", json={"email": "x@example.com", "password": "password123"})
     assert r.status_code == 403

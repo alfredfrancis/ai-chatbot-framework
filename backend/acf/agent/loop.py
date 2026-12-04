@@ -210,6 +210,11 @@ def _note_item(fields: dict[str, Any]) -> dict[str, Any]:
     return {"kind": "note", "fields": fields}
 
 
+class _BudgetBlocked(Exception):
+    def __init__(self, status: budget.Status):
+        self.status = status
+
+
 class Run:
     def __init__(self, user: User, chat_id: int, run_id: str | None = None):
         self.user = user
@@ -219,6 +224,7 @@ class Run:
         self._nudged = asyncio.Event()
         self.task: asyncio.Task | None = None
         self.final_text = ""
+        self._answered = False  # True once at least one turn/answer completed; trailing refusals keep end_turn
         self.ok = True
         # ACP stop reason: end_turn | cancelled | max_turn_requests | refusal (the month's budget is spent);
         # `error` is set when the run failed.
@@ -358,10 +364,12 @@ class Run:
         return await load_history(self.chat_id)
 
     def _refuse(self, status: budget.Status) -> None:
-        """No model call: the month's budget is spent. The user's message stays, and a note says why."""
-        self.stop_reason, self.final_text = "refusal", status.message()
-        note = _save(self.chat_id, role="note", content=self.final_text, raw={"budget": status.as_dict()})
+        """No model call: the month's budget is spent. The user's message stays, and a note says why.
+        Report refusal only when nothing in the run has answered yet."""
+        note = _save(self.chat_id, role="note", content=status.message(), raw={"budget": status.as_dict()})
         self.emit({"type": "message", "message": note})
+        if not self._answered:
+            self.stop_reason, self.final_text = "refusal", status.message()
 
     async def _turn(self) -> None:
         # A later turn (e.g. from a steering message) supersedes an earlier failure or refusal.
@@ -424,6 +432,9 @@ class Run:
                     return
                 try:
                     ai, stream_id = await self._think(model, cfg, system, history)
+                except _BudgetBlocked as b:
+                    self._refuse(b.status)
+                    return
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:  # noqa: BLE001
@@ -448,6 +459,7 @@ class Run:
                 if text:
                     self.final_text = text
                 if not calls:
+                    self._answered = True
                     if await self._inject_user_messages(history):
                         continue  # the user added something while the model was answering
                     return
@@ -465,6 +477,8 @@ class Run:
         while True:
             self._nudged.clear()
             await self._inject_user_messages(history)
+            if blocked := await asyncio.to_thread(budget.stops, cfg):
+                raise _BudgetBlocked(blocked)
             stream = _Stream()
             call = asyncio.ensure_future(self._stream(model, cfg, [system, *history], stream))
             nudge: asyncio.Future | None = None

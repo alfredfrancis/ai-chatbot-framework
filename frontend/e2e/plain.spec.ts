@@ -41,11 +41,13 @@ test("finished steps fold to what they did; the files a reply made are cards", a
   // A command's output leaves out the "[exit code 0]" the model reads; a failure says so on the fold.
   await say(page, "run: echo done-$((6*7))");
   await expect(lastAssistant(page)).toContainText("Result: done-42");
+  await expect(page.getByTestId("steps-summary")).toHaveCount(2);
   await page.getByTestId("steps-summary").last().click();
   await page.getByTestId("tool-step").last().click();
   await expect(page.locator(".step-output").last()).toHaveText("done-42");
   await say(page, "run: exit 4");
   await expect(lastAssistant(page)).toContainText("exit code 4");
+  await expect(page.getByTestId("steps-summary")).toHaveCount(3);
   await expect(page.getByTestId("steps-summary").last()).toContainText("1 step failed");
 });
 

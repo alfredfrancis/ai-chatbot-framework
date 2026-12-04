@@ -69,6 +69,10 @@ class Organization(Base):
     name: Mapped[str] = mapped_column(String(200), default="")
     timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")  # IANA name
     settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    oidc_issuer: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    oidc_client_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    oidc_client_secret: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
+    oidc_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -88,6 +92,7 @@ class User(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # stamped at most every few minutes
     # Their monthly budget in micro-dollars, set by an admin; null = the company's default (see acf.budget).
     budget_micros: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    oidc_sub: Mapped[str | None] = mapped_column(String(300), nullable=True, index=True)
     # Per-user model settings (see acf.models); empty values fall back to server defaults.
     # The default model: provider + model id (empty model = the server's default model).
     llm_provider: Mapped[str] = mapped_column(String(64), default="")
@@ -259,6 +264,59 @@ class Invite(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # A sign-up waiting for its address to be confirmed has the name and password hash it was made with (never
+    # the password). Null for an admin's invite: its person chooses both when they accept.
+    name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+class OidcLogin(Base):
+    """Short-lived PKCE + state + nonce challenge for one OIDC SSO sign-in redirect."""
+
+    __tablename__ = "oidc_logins"
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    nonce: Mapped[str] = mapped_column(String(128))
+    code_verifier: Mapped[str] = mapped_column(String(128))
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class BudgetRequest(Base):
+    """A request from a user for extra budget in one month ('YYYY-MM' in the organization's timezone).
+    Approved requests top up `budget.allowance()` for that month."""
+
+    __tablename__ = "budget_requests"
+    __table_args__ = (
+        Index("ix_budget_requests_org_status", "org_id", "status", "created_at"),
+        Index("ix_budget_requests_user_month", "user_id", "month", "status"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    month: Mapped[str] = mapped_column(String(7))
+    amount_micros: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    auto_approved: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decision_note: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Notification(Base):
+    """In-app notifications for budget requests, approvals, and declines."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_user_read", "user_id", "read_at", "created_at"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    link: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class OAuthToken(Base):
@@ -311,6 +369,18 @@ class UsageEvent(Base):
     billed: Mapped[bool] = mapped_column(Boolean, default=True)  # False: the user's own key paid
     # The model had no price: a billed call cost the fallback rates (acf.prices.fallback_price).
     unpriced: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class SpendMonth(Base):
+    """Billed spend per (user, month 'YYYY-MM' in the organization's timezone). Upserted in the same
+    transaction as each billed UsageEvent so budget checks read one row instead of scanning usage_events."""
+
+    __tablename__ = "spend_months"
+    __table_args__ = (Index("ix_spend_months_org_month", "org_id", "month"),)
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
+    cost_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
 
 
 class ModelPrice(Base):

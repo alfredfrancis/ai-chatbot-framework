@@ -50,7 +50,8 @@ test("a member is stopped at their budget, warned near it, and carries on once a
       await expect(member.getByText(`Echo: more ${i}`).or(member.locator(".notice", { hasText: blocked }))).toBeVisible();
     }
     await expect(note).toContainText(blocked);
-    await expect(note.getByRole("button", { name: "Ask for more" })).toBeDisabled();
+    await expect(note.getByRole("button", { name: "Ask for more" })).toBeEnabled();
+    expect(await note.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
 
     // Now new work is refused: the message stays, with a note saying why, and no answer.
     const answers = await member.getByTestId("assistant-msg").count();
@@ -77,7 +78,7 @@ test("a member is stopped at their budget, warned near it, and carries on once a
     await expect(owner.getByRole("status").filter({ hasText: /Noor's budget is \$0\.0\d+ a month\./ })).toBeVisible();
     await expect(row.getByTestId("spend")).toContainText("Own budget");
 
-    // The member sees the warning, and the agent answers again.
+    // The member sees the warning, and the agent answers again (which uses the rest of the raised budget).
     await member.reload();
     await expect(note).toContainText(/^You've used (8|9)\d% of your monthly budget\. It resets on \w+ 1\./);
     await expect(note.getByRole("button", { name: "Ask for more" })).toHaveCount(0);
@@ -90,10 +91,38 @@ test("a member is stopped at their budget, warned near it, and carries on once a
     await expect(member.getByTestId("your-budget")).toContainText(/\$0\.0\d+ of \$0\.0\d+ spent this month · Resets on \w+ 1/);
     await expect(member.getByTestId("own-keys-off")).toBeVisible();
 
+    // Back in chat, the member is blocked again and asks for more budget; the owner approves via notifications.
+    await member.goto("/");
+    await expect(note).toContainText(/You've used your \$0\.0\d+ budget for \w+\. It resets on \w+ 1\./);
+    await note.getByRole("button", { name: "Ask for more" }).click();
+    const askDialog = member.getByRole("dialog", { name: "Ask for more budget" });
+    await askDialog.getByLabel("Extra amount for this month").fill("1");
+    await askDialog.getByLabel(/Reason/).fill("Finish project");
+    await askDialog.getByRole("button", { name: "Send request" }).click();
+    await expect(note).toContainText("Request for $1.00 sent to your admins.");
+
+    await owner.reload();
+    await owner.getByRole("button", { name: /Notifications/ }).click();
+    await owner.getByRole("button", { name: /Noor asked for \$1\.00 more budget/ }).click();
+    await expect(owner.getByRole("row", { name: "Request from Noor" })).toBeVisible();
+    await owner.getByRole("button", { name: "Approve Noor" }).click();
+    await expect(owner.getByRole("status").filter({ hasText: "Approved Noor's request for $1.00." })).toBeVisible();
+
+    await member.reload();
+    await expect(member.getByRole("button", { name: /Notifications \(1 unread\)/ })).toBeVisible();
+    await say(member, "approved now");
+    await expect(lastAssistant(member)).toContainText("Echo: approved now");
+
     // The admin log has both changes.
     await owner.goto("/admin/log");
     await expect(owner.getByRole("row").filter({ hasText: "Set budgets: $0.01 per person" })).toBeVisible();
     await expect(owner.getByRole("row").filter({ hasText: /Set the monthly budget to \$0\.0\d+/ })).toBeVisible();
+
+    // A non-owner admin sees the Budgets page read-only.
+    await owner.request.put(`/api/admin/users/${people.users[0].id}/role`, { data: { role: "admin" } });
+    await member.goto("/admin/budgets");
+    await expect(member.getByText("Only an owner can change the company's budget policy.")).toBeVisible();
+    await expect(member.getByRole("button", { name: "Save budgets" })).toHaveCount(0);
   } finally {
     // The server is shared with the other specs: budgets go back off.
     await owner.request.put("/api/admin/budgets", { data: { default_budget_micros: null, company_cap_micros: null, allow_user_keys: false } });

@@ -333,8 +333,8 @@ Each chat can switch model and effort from its message box.
 | `ACF_ADMIN_EMAIL` / `ACF_ADMIN_PASSWORD` | – | Main account, created at startup as an active owner (reactivated and made owner again if it was changed); its password is reset to this value (and its sessions signed out) when it changes. Without it, the first account is the owner |
 | `ACF_ADMIN_NAME` | email name | Display name for the main account |
 | `ACF_ALLOW_SIGNUP` | `true`, `false` if `ACF_ADMIN_EMAIL` is set | Open sign-ups, limited to the email domains admins list under **Admin → Sign-in** (see [Joining](#joining)). When `false`, people join by invite only; the first account can still be created on an empty server |
-| `ACF_PUBLIC_URL` | `http://localhost:8000` | The address people open, e.g. `https://acf.example.com`. Invite links and OAuth redirects are built on it |
-| `ACF_SMTP_HOST` / `ACF_SMTP_PORT` | – / `587` (`465` with `ssl`) | Mail server for invite emails. Unset: admins copy each invite link instead |
+| `ACF_PUBLIC_URL` | `http://localhost:8000` | The address people open, e.g. `https://acf.example.com`. Invite links, confirmation links and OAuth redirects are built on it |
+| `ACF_SMTP_HOST` / `ACF_SMTP_PORT` | – / `587` (`465` with `ssl`) | Mail server for invite and domain-confirmation emails. Unset: admins copy each invite link instead, and domain sign-up isn't available |
 | `ACF_SMTP_TLS` | `starttls` | `starttls`, `ssl` (TLS from the start) or `none` (only for a relay on a trusted network). The server's certificate and name are checked |
 | `ACF_SMTP_USER` / `ACF_SMTP_PASSWORD` | – | Sign-in for the mail server, if it needs one. The password is read from the environment only |
 | `ACF_SMTP_FROM` | – (required with `ACF_SMTP_HOST`) | The sender of invite emails, e.g. `AI Chatbot Framework <acf@example.com>` |
@@ -364,24 +364,32 @@ People join a server in one of two ways:
 
 - **An invite link.** An admin invites one email address from **Admin → People → Invite people**, as a
   member (an owner can also invite an admin; no invite makes an owner). The link works once, for that
-  address, for 7 days (1 to 30, chosen when it is made). It is shown once, to copy, and emailed too when
-  `ACF_SMTP_*` is set; a failed email still leaves the invite. Admins see and revoke pending invites on the
-  same page, and a new invite for an address replaces its pending one. Only a hash of each link is stored.
-  Invites work whatever the settings below say.
+  address, for 7 days (1 to 30, chosen when it is made), and only while the person who made it still may.
+  It is shown once, to copy, and emailed too when `ACF_SMTP_*` is set; a failed email still leaves the
+  invite. Admins see and revoke pending invites on the same page, and a new invite for an address replaces
+  its pending one. Only a hash of each link is stored. Invites work whatever the settings below say.
+- **Single sign-on (OIDC).** An owner can configure one OpenID Connect identity provider on **Admin → Sign-in**
+  (issuer URL, client ID, optional client secret encrypted at rest, and optional SSO-only mode). Colleagues
+  get an account on first sign-in as a member when their verified email matches any listed allowed domains
+  (or any verified email from the provider when no domains are listed). In SSO-only mode, password sign-up is
+  disabled and only owners keep password sign-in as a backup.
 - **Signing up.** Whether anyone can create an account follows `ACF_ALLOW_SIGNUP` and the email domains
   under **Admin → Sign-in**:
 
-| `ACF_ALLOW_SIGNUP` | Domains listed | Who can sign up |
-|---|---|---|
-| `false` | any | No one: invites only (except the first account on an empty server) |
-| `true` | some | Addresses whose domain is exactly one listed, in any case: `acme.com` lets in `ann@acme.com`, not `ann@eu.acme.com` (list that one too) |
-| `true` | none | Anyone, as before |
+| `ACF_ALLOW_SIGNUP` | Domains listed | Email (`ACF_SMTP_*`) | Who can sign up |
+|---|---|---|---|
+| `false` | any | any | No one: invites only (except the first account on an empty server) |
+| `true` | some | set | Addresses whose domain is exactly one listed, in any case (`acme.com` lets in `ann@acme.com`, not `ann@eu.acme.com`). They confirm the address with a one-time emailed link and their password before the account is created |
+| `true` | some | unset | Closed (invites only), until email is set up or all domains are removed |
+| `true` | none | any | Anyone, as before |
 
-Trying invite links is rate limited per link and, for links that don't work, per client address, shared by
-every app process through the bus. Behind a reverse proxy, uvicorn's `FORWARDED_ALLOW_IPS` must name the proxy's
-address so the limit sees each client's own address; otherwise everyone shares the proxy's. `docker-compose.yml`
-and the Helm chart (`trustedProxies`) set it to `*`, as only Caddy or the ingress reaches the app. Invites, revokes,
-accepted invites and changes to the domains are in the admin log.
+Trying invite and confirmation links is rate limited per link and, for unknown links, per client address,
+shared by every app process through the bus; sending confirmation emails is rate limited per address and
+client address too. Behind a reverse proxy, uvicorn's `FORWARDED_ALLOW_IPS` must name the proxy's address
+so the limit sees each client's own address; otherwise everyone shares the proxy's. `docker-compose.yml`
+and the Helm chart (`trustedProxies`) set it to `*` (appropriate when Caddy or ingress-nginx replaces
+`X-Forwarded-For`; on AWS ALB or GCE, which append to it, set `trustedProxies` to the load balancer's
+CIDRs). Invites, revokes, accepted invites and changes to the domains are in the admin log.
 
 ### Models
 
@@ -405,18 +413,25 @@ whose provider has a key (theirs, or the server's for the server's own provider)
 
 Every model call is recorded with its tokens and cost (the `usage_events` table). The built-in models are
 priced at their providers' list prices (`PRICES` in `backend/acf/models.py`, with the date they were taken);
-an admin's price in `model_prices` replaces one. A call on the server's key to a model with no price costs
+admins can view and override prices per model on **Admin → Usage** (stored in `model_prices`, with reset back to defaults).
+A call on the server's key to a model with no price costs
 the highest known rates of its provider and is marked `unpriced`, until an admin prices the model. Calls made
-with a user's own key are recorded but not billed. `GET /api/usage/me` returns the signed-in user's spend this
-month.
+with a user's own key are recorded but not billed. **Settings** shows the user's monthly spend breakdown (`GET /api/usage/me`),
+and **Admin → Usage** shows spend by person and model, a six-month trend, and a CSV export (`/api/admin/usage.csv`).
 
-**Budgets** are off until an admin sets a monthly budget per person (Admin → Budgets); existing installs are
-unchanged. A person may have their own budget (People → Set budget), and the company an overall limit. Months
-run in the company's timezone (`organizations.timezone`). Once a person has spent their budget, a new chat
-message, a scheduled task run (marked "blocked: budget") and a sub-agent don't start, and background reviews
-and chat titles are skipped; a reply already under way finishes, and what it costs counts. While budgets are on,
-people can't use their own provider keys unless the admin allows it; a saved key stays saved but isn't used.
-`GET /api/budget/me` returns where the signed-in user stands.
+**Budgets** are off until an owner sets a monthly budget per person or a company limit (Admin → Budgets);
+existing installs are unchanged. A person may have their own budget (People → Set budget), and the company
+an overall limit (which works with or without a per-person default). Months run in the company's timezone
+(`organizations.timezone`). Once a person has spent their budget (or the company hits its limit), new work
+stops: each step in a chat or sub-agent checks the budget before calling the model, scheduled tasks mark
+"blocked: budget" (keeping one-off tasks pending until budget is available), and background reviews and chat
+titles are skipped. A model call already in progress finishes and counts, then the turn stops with a saved
+notes; a message sent while blocked is saved in the chat without calling the model. People can click **Ask for more**
+to request an increase for the rest of the month; owners can set an `auto_approve_micros` limit so small
+requests are approved automatically, while larger ones go to the **Admin → Budgets** approval queue with
+in-app notifications and admin-log entries. While budgets are on, people can't use their own provider keys
+unless the owner allows it; a saved key stays saved but isn't used. `GET /api/budget/me` returns where the
+signed-in user stands.
 
 Other LangChain providers need their package installed (`pip install langchain-ollama`, …).
 

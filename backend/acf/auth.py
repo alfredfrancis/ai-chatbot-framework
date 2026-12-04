@@ -14,7 +14,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from acf import config, logs
+from acf import config, logs, mailer
 from acf.db import ORG_ID, AcpToken, AdminEvent, AuthSession, Organization, User, get_db, session_scope, utcnow
 
 log = logging.getLogger("acf.auth")
@@ -50,19 +50,25 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(digest.hex(), digest_hex)
 
 
-EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+# The characters an address may have (RFC 5322's dot-atom, ASCII): nothing that separates addresses or starts a
+# comment in a mail header (, ; < > " ( ) and spaces), and no NUL (PostgreSQL refuses it in text).
+EMAIL = re.compile(
+    r"[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+)
 
 
 def normal_email(raw: str) -> str | None:
-    """The address in lower case, or None when it isn't one (no spaces or line breaks: it goes in mail headers)."""
+    """The address in lower case, or None when it isn't one (it goes in mail headers, one recipient each)."""
     email = raw.strip().lower()
     return email if EMAIL.fullmatch(email) else None
 
 
 # Who may create an account themselves (invites always work):
 # - "open": anyone (ACF_ALLOW_SIGNUP on, no domains listed);
-# - "domains": addresses whose domain is in organizations.settings.allowed_domains (ACF_ALLOW_SIGNUP on);
-# - "closed": no one (ACF_ALLOW_SIGNUP off), except the first account on an empty server.
+# - "domains": addresses whose domain is in organizations.settings.allowed_domains (ACF_ALLOW_SIGNUP on), each
+#   confirmed by an emailed link before the account exists (acf.invites);
+# - "closed": no one (ACF_ALLOW_SIGNUP off, or domains listed without email to confirm them), except the first
+#   account on an empty server.
 SignupMode = Literal["open", "domains", "closed"]
 
 
@@ -74,7 +80,9 @@ def allowed_domains(db: Session) -> list[str]:
 def signup_mode(domains: list[str]) -> SignupMode:
     if not config.settings.allow_signup:
         return "closed"
-    return "domains" if domains else "open"
+    if not domains:
+        return "open"
+    return "domains" if mailer.configured() else "closed"
 
 
 def signup_refusal(db: Session, email: str) -> str | None:
@@ -141,7 +149,17 @@ def ensure_admin(db: Session) -> User | None:
         db.query(AuthSession).filter_by(user_id=user.id).delete()  # sign out sessions made with the old password
     if user.role != "owner":
         _make_owner(db, user)
-    user.disabled_at = None
+    if user.disabled_at is not None:
+        db.add(
+            AdminEvent(
+                org_id=ORG_ID,
+                actor_id=None,
+                action="reactivated",
+                target_user_id=user.id,
+                details={"target": user.email, "by": "server"},
+            )
+        )
+        user.disabled_at = None
     return user
 
 

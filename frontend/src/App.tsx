@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { acp } from "./acp";
-import { api, ApiError, atLeast, type AppSummary, type Budget, type ChatSummary, type Project, type User } from "./api";
+import { api, ApiError, atLeast, type AppNotification, type AppSummary, type Budget, type ChatSummary, type Project, type User } from "./api";
+import { Dialog } from "./components/Dialog";
 import {
-  IconApp, IconChat, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPeople, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
+  IconApp, IconBell, IconChat, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPeople, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
 } from "./components/icons";
 import AppPage from "./pages/AppView";
 import AppsPage, { CREATE_APP_PROMPT } from "./pages/Apps";
-import { AdminLogPage, BudgetsPage, PeoplePage, SigninPage } from "./pages/Admin";
+import { AdminLogPage, BudgetsPage, PeoplePage, SigninPage, UsagePage } from "./pages/Admin";
 import AuthPage, { ChangePasswordPage } from "./pages/Auth";
 import InvitePage from "./pages/Invite";
 import ChatPage from "./pages/Chat";
@@ -25,6 +26,8 @@ type AppCtx = {
   user: User; chats: ChatSummary[]; apps: AppSummary[]; projects: Project[]; counts: Counts; refresh: () => void; openNav: () => void; openCommands: () => void;
   /** The user's monthly budget (null until known); refresh() reads it again. */
   budget: Budget | null;
+  notifications: AppNotification[];
+  unreadNotifications: number;
   signOut: () => void;
 };
 const Ctx = createContext<AppCtx | null>(null);
@@ -128,6 +131,9 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [counts, setCounts] = useState<Counts>({ files: 0, skills: 0, tasks: 0, connections: 0 });
   const [sandbox, setSandbox] = useState<string>("");
   const [budget, setBudget] = useState<Budget | null>(null);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const location = useLocation();
@@ -141,6 +147,10 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     api.get<Project[]>("/projects").then(setProjects).catch(() => {});
     api.get<{ state: string }>("/sandbox").then((r) => setSandbox(r.state)).catch(() => {});
     api.get<Budget>("/budget/me").then(setBudget).catch(() => {});
+    api.get<{ notifications: AppNotification[]; unread: number }>("/notifications").then((r) => {
+      setNotifications(r.notifications);
+      setUnreadNotifications(r.unread);
+    }).catch(() => {});
     Promise.all([
       api.get<{ entries: unknown[] }>("/files").then((r) => r.entries.length).catch(() => 0),
       api.get<unknown[]>("/skills").then((r) => r.length).catch(() => 0),
@@ -198,8 +208,13 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   );
   const onChat = location.pathname === "/" || location.pathname.startsWith("/c/");
 
+  const markRead = async (id?: number) => {
+    const r = await api.post<{ notifications: AppNotification[]; unread: number }>("/notifications/read", id ? { id } : {}).catch(() => null);
+    if (r) { setNotifications(r.notifications); setUnreadNotifications(r.unread); }
+  };
+
   return (
-    <Ctx.Provider value={{ user, chats, apps, projects, counts, budget, refresh, openNav: () => setNavOpen(true), openCommands: () => setCmdOpen(true), signOut }}>
+    <Ctx.Provider value={{ user, chats, apps, projects, counts, budget, notifications, unreadNotifications, refresh, openNav: () => setNavOpen(true), openCommands: () => setCmdOpen(true), signOut }}>
       <div className="shell">
         {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
         <nav className={`sidebar${navOpen ? " open" : ""}`} aria-label="Main">
@@ -242,11 +257,37 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                 {LIVE.includes(sandbox) && <span className="live-dot" aria-hidden="true" />}{SANDBOX_LABEL[sandbox] ?? `Sandbox ${sandbox}`}
               </span>}
             </span>
+            <button type="button" className="btn ghost icon notif-btn" aria-label={unreadNotifications ? `Notifications (${unreadNotifications} unread)` : "Notifications"}
+              title="Notifications" onClick={() => setNotifOpen(true)}>
+              <IconBell />{unreadNotifications > 0 && <span className="notif-count">{unreadNotifications}</span>}
+            </button>
             <NavLink to="/settings" className={({ isActive }) => `btn ghost icon${isActive ? " on" : ""}`} aria-label="Settings" title="Settings"><IconGear /></NavLink>
           </div>
         </nav>
         <div className="main"><Outlet /></div>
         {cmdOpen && <CommandMenu commands={commands} onClose={() => setCmdOpen(false)} />}
+        {notifOpen && (
+          <Dialog title="Notifications" onClose={() => setNotifOpen(false)} actions={<>
+            {unreadNotifications > 0 && <button type="button" className="btn" onClick={() => markRead()}>Mark all read</button>}
+            <button type="button" className="btn primary" onClick={() => setNotifOpen(false)} data-autofocus>Done</button>
+          </>}>
+            {notifications.length === 0 ? (
+              <p className="hint">No notifications yet.</p>
+            ) : (
+              <div className="list">
+                {notifications.map((n) => (
+                  <button key={n.id} type="button" className={`lrow notif-item${n.read_at ? "" : " unread"}`}
+                    onClick={() => { if (!n.read_at) markRead(n.id); setNotifOpen(false); if (n.link) navigate(n.link); }}>
+                    <div className="grow" style={{ textAlign: "left" }}>
+                      <div className="title">{n.title}</div>
+                      {n.body && <div className="meta">{n.body}</div>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </Dialog>
+        )}
       </div>
     </Ctx.Provider>
   );
@@ -269,8 +310,8 @@ function Offline({ onRetry }: { onRetry: () => void }) {
 export default function App() {
   // undefined: loading; null: signed out; "offline": the server couldn't be reached at all.
   const [user, setUser] = useState<User | null | "offline" | undefined>(undefined);
-  // An invite link (/invite#token) shows its own page, signed in or not, until the account is made.
-  const [invite, setInvite] = useState(() => window.location.pathname === "/invite");
+  // An invite or confirmation link (/invite#token, /confirm#token) shows its own page, signed in or not.
+  const [invite, setInvite] = useState(() => window.location.pathname === "/invite" || window.location.pathname === "/confirm");
   const load = useCallback(() => {
     api.get<{ user: User }>("/auth/me").then((r) => setUser(r.user))
       .catch((e) => setUser(e instanceof ApiError ? null : "offline"));
@@ -306,6 +347,7 @@ export default function App() {
               <Route path="/admin" element={<Navigate to="/admin/people" replace />} />
               <Route path="/admin/people" element={<PeoplePage />} />
               <Route path="/admin/budgets" element={<BudgetsPage />} />
+              <Route path="/admin/usage" element={<UsagePage />} />
               <Route path="/admin/sign-in" element={<SigninPage />} />
               <Route path="/admin/log" element={<AdminLogPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
