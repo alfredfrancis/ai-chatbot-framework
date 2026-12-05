@@ -5,6 +5,11 @@ on:
     branches: [master]
   pull_request:
 
+# A new push to a pull request cancels its older, still-running checks. Runs on master always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   OPENUI_TELEMETRY_DISABLED: "1" # @openuidev/lang-core reports installs to PostHog otherwise
 
@@ -15,7 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         db: [postgres, sqlite]
-    name: backend (${{ matrix.db }})
+        shard: [1, 2] # ACF_TEST_SHARD (tests/conftest.py): each runner takes half of the suite
+    name: backend (${{ matrix.db }}, ${{ matrix.shard }}/2)
     services:
       postgres:
         image: postgres:17.6-alpine
@@ -42,7 +48,7 @@ jobs:
       - name: Install
         run: pip install -e "backend[dev]"
       - name: Lint
-        if: matrix.db == 'sqlite'
+        if: matrix.db == 'sqlite' && matrix.shard == 1
         working-directory: backend
         run: |
           ruff check --output-format=github .
@@ -56,10 +62,24 @@ jobs:
           ACF_TEST_REDIS_URL: redis://127.0.0.1:6379/0
           ACF_TEST_FIREWALL: "1"
           ACF_TEST_FIREWALL_PUBLIC: "1"
+          ACF_TEST_SHARD: ${{ matrix.shard }}/2
         run: pytest -q
 
+  # Three runners, about three minutes of tests each. tasks.spec.ts mostly waits on the clock (the next minute of a
+  # schedule, a lock's TTL), so it runs alone; Playwright's --shard splits the rest by test count.
   e2e:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: tasks
+            args: e2e/tasks.spec.ts
+          - part: rest 1/2
+            args: --grep-invert "tasks\.spec\.ts" --shard 1/2
+          - part: rest 2/2
+            args: --grep-invert "tasks\.spec\.ts" --shard 2/2
+    name: e2e (${{ matrix.part }})
     services:
       postgres:
         image: postgres:17.6-alpine
@@ -108,11 +128,11 @@ jobs:
           E2E_DB_URL: postgresql://acf:acf@127.0.0.1:5432/acf
           E2E_REPLICAS: "2"
           E2E_REDIS_URL: redis://127.0.0.1:6379/0
-        run: npm run e2e
+        run: npm run e2e -- ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ strategy.job-index }}
           path: frontend/playwright-report
 
   images:
@@ -125,10 +145,7 @@ jobs:
           docker compose -f docker-compose.dev.yml config -q
           POSTGRES_PASSWORD=ci ACF_SECRET_KEY=ci-secret-key-that-is-long-enough-000000 ACF_LOCAL_LLM_KEY=ci \
             docker compose -f docker-compose.yml -f docker-compose.withllm.yml config -q
-      - name: Build the local model server (docker-compose.withllm.yml)
-        run: |
-          docker build -t acf-llama-server:ci deploy/llm
-          docker run --rm acf-llama-server:ci --version
+      # The local model server (deploy/llm, ~5 min of compiling llama.cpp) is built by llm-server.yml, when it changes.
       - name: Build sandbox image
         run: docker build -t acf-sandbox:latest sandbox
       - name: Build app image
@@ -145,9 +162,15 @@ jobs:
 
   # ACF_SANDBOX=kubernetes, the guardrails of deploy/kubernetes and the Helm chart on a real cluster: kind, whose
   # kindnet enforces NetworkPolicies. The tests and smoke.py use hostPath volumes, so /opt/acf-k3-data is the same
-  # directory on the runner and in the node.
+  # directory on the runner and in the node. Two runners, each with its own cluster: the sandbox and guardrail tests,
+  # and the chart.
   kubernetes:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [tests, chart]
+    name: kubernetes (${{ matrix.suite }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -156,15 +179,18 @@ jobs:
           cache: pip
           cache-dependency-path: backend/pyproject.toml
       - uses: azure/setup-helm@v5
+        if: matrix.suite == 'chart'
         with:
           version: v3.17.3
       - name: Install
         run: pip install -e "backend[dev]"
       - name: Lint the chart
+        if: matrix.suite == 'chart'
         run: |
           helm lint --strict deploy/helm/acf -f deploy/helm/acf/ci/smoke-values.yaml
           helm lint --strict deploy/helm/acf -f deploy/helm/acf/ci/prod-values.yaml
       - name: Chart tests (helm template)
+        if: matrix.suite == 'chart'
         working-directory: backend
         run: pytest -q tests/test_helm_chart.py
       - name: Cluster config
@@ -198,18 +224,21 @@ jobs:
           kubectl wait --for=condition=Ready nodes --all --timeout=300s
           kubectl -n kube-system rollout status deployment/coredns --timeout=300s
       - name: Kubernetes sandbox and guardrail tests (as the runner's non-root user)
+        if: matrix.suite == 'tests'
         working-directory: backend
         env:
           ACF_TEST_K8S_NAMESPACE: acf-ci-k8s
           TMPDIR: /opt/acf-k3-data/tests # the tests' data dir (tempfile.mkdtemp) is their hostPath volume
         run: pytest -q -m kubernetes
       - name: Build the app image and load it into the cluster
+        if: matrix.suite == 'chart'
         run: |
           docker build -t acf:dev .
           kind load docker-image acf:dev --name acf
       # As root: smoke.py makes the chart's data volume under /opt/acf-k3-data, owned by the app's uid. --keep
       # leaves the release installed, for the diagnostics below.
       - name: Install the chart and use it (deploy/helm/acf/ci/smoke.py)
+        if: matrix.suite == 'chart'
         run: sudo env "PATH=$PATH" "KUBECONFIG=$HOME/.kube/config" python deploy/helm/acf/ci/smoke.py --keep
       - name: Cluster state
         if: failure()
@@ -233,5 +262,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: kind-logs
+          name: kind-logs-${{ matrix.suite }}
           path: ${{ runner.temp }}/kind-logs

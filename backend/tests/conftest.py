@@ -25,6 +25,23 @@ for _name in [n for n in os.environ if n.startswith("ACF_") and not n.startswith
     del os.environ[_name]
 
 
+def pytest_collection_modifyitems(config, items):
+    """ACF_TEST_SHARD=i/n runs every n-th collected test, starting at the i-th, so CI can split the suite across
+    runners; dealing tests out in collection order keeps each file's (and the Docker tests') share even. Each part
+    is a full session of its own (its own data dir, fakes and database)."""
+    shard = os.environ.get("ACF_TEST_SHARD")
+    if not shard:
+        return
+    i, n = (int(x) for x in shard.split("/"))
+    if not 1 <= i <= n:
+        raise pytest.UsageError(f"ACF_TEST_SHARD={shard}: expected i/n with 1 <= i <= n")
+    keep = items[i - 1 :: n]
+    drop = [item for k, item in enumerate(items) if k % n != i - 1]
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+    items[:] = keep
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
