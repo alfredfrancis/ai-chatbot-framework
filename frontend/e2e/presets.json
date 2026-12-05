@@ -1,1 +1,7 @@
-[{ "id": "notes", "name": "Notes", "description": "Test notes app (fake OAuth server)", "url": "http://127.0.0.1:9200/mcp" }]
+[
+  { "id": "notes", "name": "Notes", "description": "Test notes app (fake OAuth server)", "url": "http://127.0.0.1:9200/mcp" },
+  {
+    "id": "notes-key", "name": "Keyed Notes", "description": "Test notes app with an API key", "url": "http://127.0.0.1:9200/mcp",
+    "token_header": "Authorization", "token_prefix": "Bearer ", "token_label": "Notes API key"
+  }
+]

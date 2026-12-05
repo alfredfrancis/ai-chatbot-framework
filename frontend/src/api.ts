@@ -129,6 +129,9 @@ export type McpPreset = {
   description: string;
   url: string;
   added: boolean;
+  /** Set when the app takes an optional API key; the key is sent in this header. */
+  token_header: string;
+  token_label: string;
 };
 /** A model in the user's list: from the server's list, or one they added. */
 export type ModelEntry = {

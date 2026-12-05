@@ -1,10 +1,13 @@
 """Ready-made remote MCP servers people can add in one click.
 
-Every built-in entry is a Streamable HTTP endpoint whose provider supports OAuth with dynamic client
-registration (RFC 7591), so it works without an API key or a pre-registered client: add it, press
-Sign in. Operators can add or override entries with a JSON file (ACF_MCP_PRESETS_FILE):
+Every built-in entry is a Streamable HTTP endpoint that works without a pre-registered client: most
+providers support OAuth with dynamic client registration (RFC 7591), so you add it and press Sign in.
+An entry with `token_header` also takes an API key when it is added, sent as `<token_header>:
+<token_prefix><key>`; the key is optional (a service that needs one answers 401 without it, and the
+connection shows Sign in). Operators can add or override entries with a JSON file (ACF_MCP_PRESETS_FILE):
 
-    [{"id": "acme", "name": "Acme", "description": "Tickets and docs", "url": "https://mcp.acme.com/mcp"}]
+    [{"id": "acme", "name": "Acme", "description": "Tickets and docs", "url": "https://mcp.acme.com/mcp",
+      "token_header": "Authorization", "token_prefix": "Bearer ", "token_label": "Acme API key"}]
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from dataclasses import asdict, dataclass
 from acf import config
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+_HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
 @dataclass(frozen=True)
@@ -24,9 +28,17 @@ class Preset:
     name: str
     description: str
     url: str
+    token_header: str = ""  # set: the app takes an optional API key, sent in this header
+    token_prefix: str = ""  # e.g. "Bearer "
+    token_label: str = ""  # what the key is called in the form, e.g. "Parallel API key"
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        del out["token_prefix"]  # how the key is sent is the server's business
+        return out
+
+    def headers(self, token: str) -> dict[str, str]:
+        return {self.token_header: self.token_prefix + token}
 
 
 BUILTIN: list[Preset] = [
@@ -40,6 +52,16 @@ BUILTIN: list[Preset] = [
     Preset("stripe", "Stripe", "Payments, customers and invoices", "https://mcp.stripe.com"),
     Preset("vercel", "Vercel", "Projects, deployments and logs", "https://mcp.vercel.com"),
     Preset("huggingface", "Hugging Face", "Models, datasets and Spaces", "https://huggingface.co/mcp"),
+    # Works without a key at lower rate limits (search and page reading); a key raises them.
+    Preset(
+        "parallel",
+        "Parallel Search",
+        "Web search and page reading. Free; an API key raises the limits",
+        "https://mcp.parallel.ai/mcp",
+        token_header="Authorization",
+        token_prefix="Bearer ",
+        token_label="Parallel API key",
+    ),
 ]
 
 
@@ -60,7 +82,20 @@ def _load_file(path: str) -> list[Preset]:
             raise ValueError(
                 f'MCP presets file {path}: entry "{pid}" needs an id (letters, numbers, - _), name and url'
             )
-        out.append(Preset(pid, str(item["name"]), str(item.get("description", "")), url))
+        header = str(item.get("token_header", ""))
+        if header and not _HEADER_RE.match(header):
+            raise ValueError(f'MCP presets file {path}: entry "{pid}" has an invalid token_header "{header}"')
+        out.append(
+            Preset(
+                pid,
+                str(item["name"]),
+                str(item.get("description", "")),
+                url,
+                token_header=header,
+                token_prefix=str(item.get("token_prefix", "")),
+                token_label=str(item.get("token_label", "")) or ("API key" if header else ""),
+            )
+        )
     return out
 
 
