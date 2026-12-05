@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { Lockup } from "../components/icons";
 
 /** The OAuth redirect lands here; we hand the code to the agent and report back to the opener. */
 export default function OAuthCallback() {
@@ -39,9 +40,10 @@ export default function OAuthCallback() {
   return (
     <div className="auth">
       <div className="auth-card" role="status">
+        <div className="brand-row"><Lockup size={32} /></div>
         <h1>{state === "working" ? "Connecting…" : state === "ok" ? "You're connected" : "Sign-in failed"}</h1>
         <p>{message || "One moment."}</p>
-        {state !== "working" && <a className="btn" href="/connections">Back to Connections</a>}
+        {state !== "working" && <a className={`btn ${state === "error" ? "primary " : ""}lg`} href="/connections">Back to Connections</a>}
       </div>
     </div>
   );

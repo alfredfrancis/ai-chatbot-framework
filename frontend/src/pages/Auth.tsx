@@ -76,6 +76,9 @@ export default function AuthPage({ onAuthed }: { onAuthed: (u: User) => void }) 
             Sign in with {sso.name || "SSO"}
           </a>
         )}
+        {sso.enabled && mode === "login" && showForm && !ssoOnly && (
+          <div className="auth-sep" aria-hidden="true"><span>or</span></div>
+        )}
         {showForm && (
           <>
             {mode === "signup" && (

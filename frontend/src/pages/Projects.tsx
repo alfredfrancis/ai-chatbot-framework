@@ -27,6 +27,7 @@ function ProjectForm({ onCancel }: { onCancel: () => void }) {
 
   return (
     <form className="card" onSubmit={submit} aria-label="New project">
+      <h2>New project</h2>
       <div className="field">
         <label htmlFor="project-name">Name</label>
         <input id="project-name" className="input" required maxLength={200} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Website relaunch" />
@@ -63,6 +64,7 @@ export default function ProjectsPage() {
             {!creating && !!projects?.length && <button className="btn primary" onClick={() => setCreating(true)}><IconPlus />New project</button>}
           </PageHeader>
           {creating && <ProjectForm onCancel={() => setCreating(false)} />}
+          {projects === null && !creating && <div className="page-skeleton" aria-hidden="true"><span /><span /><span /></div>}
           {projects?.length === 0 && !creating && (
             <section className="empty-state" aria-labelledby="no-projects">
               <div>

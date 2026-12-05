@@ -4,7 +4,9 @@ import { PageHeader, Topbar, useApp } from "../App";
 import { IconUploadSm } from "../components/icons";
 import { MoreMenu } from "../components/Menu";
 
-const SPELLING: Record<string, string> = { openui: "OpenUI", pdf: "PDF", csv: "CSV", api: "API", ai: "AI", mcp: "MCP", ui: "UI" };
+const SPELLING: Record<string, string> = {
+  openui: "OpenUI", pdf: "PDF", csv: "CSV", api: "API", ai: "AI", mcp: "MCP", ui: "UI", llm: "LLM", llms: "LLMs", ocr: "OCR", html: "HTML", json: "JSON", sql: "SQL",
+};
 
 /** "action-items" → "Action items", "pdf" → "PDF": skill names are ids; people read words. */
 export const readable = (name: string) => {
@@ -73,7 +75,8 @@ export default function SkillsPage() {
   return (
     <>
       <Topbar title="Skills" phoneOnly />
-      <div className={`page${over ? " dropping" : ""}`} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop} data-testid="skills-page">
+      <div className={`page${over ? " dropping" : ""}`} data-drop-label="Drop to add the skill"
+        onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop} data-testid="skills-page">
         <div className="page-inner">
           <PageHeader title="Skills" lead="Know-how your agent picks up when a job needs it. Drop a skill anywhere here to add it.">
             <button className="btn primary" onClick={() => input.current?.click()}><IconUploadSm />Upload skill</button>
@@ -81,7 +84,8 @@ export default function SkillsPage() {
               tabIndex={-1} onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
           </PageHeader>
           {error && <div className="banner" role="alert">{error}</div>}
-          {msg && <div className="hint" role="status">{msg}</div>}
+          {msg && <div className="hint status-ok" role="status">{msg}</div>}
+          {skills === null && <div className="page-skeleton" aria-hidden="true"><span /><span /><span /></div>}
           {skills && (
             <>
               <section className="stack" aria-labelledby="my-skills">

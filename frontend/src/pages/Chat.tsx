@@ -1222,7 +1222,7 @@ export default function ChatPage() {
             <ModelNames.Provider value={namesOf(options)}>
               <Thread entries={entries} running={running} queued={queued} chatId={sid} onPrompt={(t) => { if (!sub) send(t, sid); }} onOpenDoc={openDoc} />
             </ModelNames.Provider>
-            {error && <div className="thread" style={{ marginTop: 16 }}><div className="banner" role="alert">{error}</div></div>}
+            {error && <div className="thread mt-4"><div className="banner" role="alert">{error}</div></div>}
           </div>
           <div className="composer-wrap">
             {sub ? (

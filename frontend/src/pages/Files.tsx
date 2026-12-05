@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, formatSize as size, rawUrl as raw, uploadFile, type FileEntry } from "../api";
 import { PageHeader, Topbar, useApp } from "../App";
@@ -21,6 +21,7 @@ export default function FilesPage() {
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
+  const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const { refresh } = useApp();
   const navigate = useNavigate();
@@ -61,11 +62,16 @@ export default function FilesPage() {
   const parts = path ? path.split("/") : [];
   const name = preview?.path.split("/").pop() ?? "";
   const folders = entries?.filter((e) => e.type === "dir").length ?? 0;
+  const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
+  const onDragOver = (e: DragEvent) => { if (!hasFiles(e)) return; e.preventDefault(); setOver(true); };
+  const onDragLeave = (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); };
+  const onDrop = (e: DragEvent) => { if (!hasFiles(e)) return; e.preventDefault(); setOver(false); upload(e.dataTransfer.files); };
 
   return (
     <>
     <Topbar title="Files" phoneOnly />
-    <div className="page">
+    <div className={`page${over ? " dropping" : ""}`} data-drop-label="Drop files to upload"
+      onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       <div className="page-inner wide">
         <PageHeader title="Files" lead="Everything your agent can open and change. To change a file, ask in chat.">
           <button className="btn primary" onClick={() => input.current?.click()}><IconUploadSm />Upload</button>
@@ -87,7 +93,8 @@ export default function FilesPage() {
         {error && <div className="banner" role="alert">{error}</div>}
         <div className="drive">
           <div className="list file-list">
-            {entries && entries.length > 0 && <div className="list-head" aria-hidden="true"><span>Name</span><span style={{ textAlign: "right" }}>Size</span></div>}
+            {entries === null && <div className="empty">Loading files…</div>}
+            {entries && entries.length > 0 && <div className="list-head" aria-hidden="true"><span>Name</span><span>Size</span></div>}
             <div role="list" aria-label="Files">
               {entries?.length === 0 && <div className="empty">This folder is empty. Upload a file, or ask your agent to make one.</div>}
               {entries?.map((e) => {
