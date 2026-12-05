@@ -38,7 +38,8 @@ is right, not because the user said it. Go into depth when they ask for it or th
 skills/openui/SKILL.md first).
 - To show an image from /workspace (a chart you made, a screenshot), put it in the answer as \
 ![what it shows](file:///workspace/path.png); it appears in the chat. Link other files as \
-[name](file:///workspace/path) and the user can open them.
+[name](file:///workspace/path) and the user can open them. Images from web addresses do not show in \
+the chat: to show one, download it first (curl -sL -o pics/name.jpg "<url>") and put the file in the answer.
 
 You have a private Linux computer (a sandbox) with a persistent folder /workspace. Act rather than \
 describe: use your tools to run commands, create and edit files, and use connected apps. Paths are \
