@@ -75,6 +75,35 @@ async def test_prompt_order_and_rules(client, user):
         assert rule in system
 
 
+async def test_memory_keeps_who_the_user_is_apart_from_other_notes(client, user, fake_llm_url):
+    """Like Hermes's USER.md next to MEMORY.md: who the user is has its own part of memory.md, in every prompt."""
+    memory = workspace.read_file(user["id"], "memory.md")
+    assert memory.index("## About you") < memory.index("## Notes")
+    chat_id = await new_chat(client)
+    await send(client, chat_id, "edit: memory.md | ## About you | ## About you\n- Name: Maya Costa, Lisbon")
+    await send(client, chat_id, "remember: Prefers euros")  # an appended fact lands under Notes
+    memory = workspace.read_file(user["id"], "memory.md")
+    assert memory.index("Maya Costa") < memory.index("## Notes") < memory.index("Prefers euros")
+    system = (await send(client, await new_chat(client), "show system")).final
+    assert "- Name: Maya Costa, Lisbon" in system
+    for rule in (
+        'Who the user is goes under "## About you"',
+        "Before you ask the user who they are",
+    ):
+        assert rule in system
+
+
+async def test_review_and_assistant_skill_file_who_the_user_is_under_about_you(client, user, setting, fake_llm_url):
+    setting(review_interval=1)
+    chat_id = await new_chat(client)
+    await send(client, chat_id, "hello")
+    await review.wait(user["id"])
+    assert "## About you" in json.dumps((await requests(fake_llm_url))[-1]["body"]["messages"][-1])
+    skills.seed(user["id"])
+    assistant = workspace.read_file(user["id"], "skills/personal-assistant/SKILL.md")
+    assert "## About you" in assistant and "Nothing else from these files goes into memory.md" not in assistant
+
+
 # ------------------------------------------------------------------ P2: memory limit
 
 

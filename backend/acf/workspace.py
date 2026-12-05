@@ -39,8 +39,14 @@ Write anything AI Chatbot Framework should know about you: who you are, how you 
 - Keep answers short and clear.
 """
 
+# Two parts, like Hermes's USER.md and MEMORY.md: who the user is, and the agent's other notes. Notes comes last,
+# so a fact appended to the file lands there.
 DEFAULT_MEMORY = """# Memory
 Facts about you that matter in every chat. AI Chatbot Framework keeps this short and up to date.
+
+## About you
+
+## Notes
 """
 
 

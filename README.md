@@ -46,8 +46,9 @@ their own locked-down sandbox.
 - **Sub-agents.** The agent splits a big job into parts and runs helpers side by side, each with a fresh
   context and its own model. You can watch each one work.
 - **Memory in plain files.** `context.md` (about you) and `memory.md` (what the agent remembers) are files
-  the agent reads every turn and edits itself. Every few messages a background pass updates memory and
-  skills from the chat.
+  the agent reads every turn and edits itself. `memory.md` keeps who you are (name, home, work, the people
+  who matter to you) under *About you*, apart from its other notes. Every few messages a background pass
+  updates memory and skills from the chat.
 - **Skills.** The open Agent Skills format (`skills/<name>/SKILL.md`). Upload one, let the agent write one,
   or type `/` in a chat to pick one. Eleven come built in, from `pdf` and `cited-research` to
   `council-of-llms` and `personal-assistant`.
