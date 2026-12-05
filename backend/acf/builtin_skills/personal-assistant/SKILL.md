@@ -25,9 +25,16 @@ Everything lives in `assistant/` in the workspace, so it survives across chats a
   repeat a declined idea or nag twice.
 - `assistant/briefs/<yyyy-mm-dd>.md` - saved briefs from scheduled runs.
 
-Keep a single short line in `memory.md` so every chat knows about this, for example:
-`Personal assistant set up (assistant/profile.md). Next preference check-in: 2026-12-08.`
-Nothing else from these files goes into memory.md.
+`memory.md` is loaded into every chat, so keep two things there and nothing else from these files:
+
+- Under `## About you`, who the user is, copied from the profile as soon as you learn it: their name,
+  home city and time zone, work, and the key people with how they relate (for example
+  `- Wife: Ana Costa`). Any chat can then answer "who am I" or search for them without opening the profile.
+- Under `## Notes`, one line saying the assistant is set up, for example:
+  `Personal assistant set up (assistant/profile.md). Next preference check-in: 2026-12-08.`
+
+If either heading is missing, add it. On each run, if `## About you` lacks something the profile has,
+add it there.
 
 ## First run: the set-up interview
 
@@ -61,8 +68,8 @@ half-finished interview is not lost.
 9. **Check-ins** - how often to revisit these preferences (default: every 30 days) and how they want
    tips: in briefs only, or also at the end of a chat when relevant.
 
-End by reading back a short summary of the profile, fixing anything they correct, writing the
-memory.md line, and offering to set up the scheduled briefs (see "Scheduled runs").
+End by reading back a short summary of the profile, fixing anything they correct, updating
+memory.md (`## About you` and the set-up line), and offering to set up the scheduled briefs (see "Scheduled runs").
 
 ## Each run
 

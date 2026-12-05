@@ -20,7 +20,11 @@ A closer look at what AI Chatbot Framework does. The [README](../README.md) has 
 - **Files, not forms** – `context.md` (about you) and `memory.md` (what the agent remembers) are plain
   files the agent reads every turn and edits itself. The UI is a read-only file browser with preview,
   upload and download; to change anything, you ask the agent. `memory.md` has a size limit
-  (`ACF_MEMORY_LIMIT`) so it stays a short list of facts that matter in every chat.
+  (`ACF_MEMORY_LIMIT`) so it stays a short list of facts that matter in every chat, in two parts:
+  *About you* (who you are: name, home and time zone, work, the people who matter to you) and *Notes*
+  (your setup and standing preferences). The agent fills in *About you* as soon as it learns who you are,
+  also from a file or app (the personal assistant copies it from its profile), and looks there and in the
+  files memory points to before asking you who you are.
 - **Learns as it goes** – every few messages (`ACF_REVIEW_INTERVAL`) a background pass looks back at the
   chat and updates `memory.md` and the skills (a corrected format, a method that worked); the chat shows a
   note saying what changed, with View and Undo (undo puts the files back unless they changed again since). Past chats are saved as Markdown in `.acf/chats/` so the agent can search them.

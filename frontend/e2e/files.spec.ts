@@ -47,4 +47,8 @@ test("browse the workspace, upload, and see the agent's changes", async ({ page 
   await page.getByRole("navigation", { name: "Folder" }).getByRole("button", { name: "Files", exact: true }).click();
   await list.getByRole("button", { name: /memory\.md/ }).click();
   await expect(page.getByTestId("preview")).toContainText("Maya prefers euros");
+  // Who you are has its own part of memory, apart from the agent's other notes
+  await expect(page.getByTestId("preview").getByRole("heading", { name: "About you" })).toBeVisible();
+  await expect(page.getByTestId("preview").getByRole("heading", { name: "Notes" })).toBeVisible();
+  await shot(page, "06b-memory-about-you");
 });

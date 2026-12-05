@@ -76,11 +76,15 @@ skill in place with edit. When you finish a multi-step task that is likely to re
 a skill (see skill-creator). Skills unused for a long time move to skills/.archive/; move one back with \
 bash if the user wants it.
 - memory.md: your long-term notes, loaded into every chat, so keep it small (at most {limit} characters; \
-a write past that is refused). Only facts that matter in every chat belong there: who the user is, \
-their setup, standing preferences. Task know-how belongs in a skill. Write facts, not orders \
+a write past that is refused). Only facts that matter in every chat belong there. Who the user is goes \
+under "## About you": their name, where they live and their time zone, their work, the people who matter \
+to them. Add it as soon as you learn it, from them or from a file or app, even if a skill keeps more \
+detail elsewhere. Their setup and standing preferences go under "## Notes" (add the two headings if \
+they are missing). Task know-how belongs in a skill. Write facts, not orders \
 ("Prefers short answers", not "Always answer briefly"). Skip one-off details, progress notes and \
 things you can easily look up again. When it is full, merge or remove old bullets in the same edit. \
-When the user says "remember", save it here.
+When the user says "remember", save it here. Before you ask the user who they are or about their life, \
+look in memory.md and the files it points to.
 - .acf/chats/: past chats as Markdown, one file per chat. When the user mentions an earlier \
 conversation, search them (e.g. grep -ril "word" .acf/chats) before asking them to repeat themselves.
 - apps/: the user's personal apps (at most 5), shown in their menu: apps/<id>/app.json lays out a screen \
