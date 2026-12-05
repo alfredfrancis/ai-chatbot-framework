@@ -466,10 +466,18 @@ the access token expires.
 **Popular apps.** The Connections page lists remote MCP servers that support OAuth dynamic client
 registration — Linear, Notion, Jira & Confluence, Sentry, monday.com, Canva, Intercom, Stripe, Vercel and
 Hugging Face. **Connect** writes the entry into your configuration; **Sign in** does the rest, no API key needed.
-To add your own (or override a built-in one by `id`), point `ACF_MCP_PRESETS_FILE` at a JSON file:
+It also lists **Parallel Search** (web search and page reading for the agent, a better choice than opening
+Google in the browser, which blocks automated visits). It works without an account; **Connect** asks for an
+optional Parallel API key, which raises its rate limits and is sent as `Authorization: Bearer <key>`.
+To add your own (or override a built-in one by `id`), point `ACF_MCP_PRESETS_FILE` at a JSON file. Add
+`token_header` (and `token_prefix`, `token_label`) for an app that takes an API key:
 
 ```json
-[{ "id": "acme", "name": "Acme", "description": "Tickets and docs", "url": "https://mcp.acme.com/mcp" }]
+[
+  { "id": "acme", "name": "Acme", "description": "Tickets and docs", "url": "https://mcp.acme.com/mcp" },
+  { "id": "search", "name": "Search", "description": "Web search", "url": "https://mcp.example.com/mcp",
+    "token_header": "Authorization", "token_prefix": "Bearer ", "token_label": "Search API key" }
+]
 ```
 
 ### Skills

@@ -231,19 +231,40 @@ function ServerRow({ s, editable, onChange, onEdit, onDelete }: {
   );
 }
 
-function PresetCard({ p, onAdd }: { p: McpPreset; onAdd: (p: McpPreset) => Promise<void> }) {
+function PresetCard({ p, onAdd }: { p: McpPreset; onAdd: (p: McpPreset, token?: string) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
-  const add = async () => {
+  const [asking, setAsking] = useState(false); // apps that take an optional API key ask for it first
+  const [token, setToken] = useState("");
+  const add = async (e?: FormEvent) => {
+    e?.preventDefault();
     setBusy(true);
-    try { await onAdd(p); } finally { setBusy(false); }
+    try { await onAdd(p, token.trim()); } finally { setBusy(false); }
   };
+  const keyId = `preset-key-${p.id}`;
   return (
     <div className="lrow" data-testid={`preset-${p.id}`}>
-      <div className="grow"><span className="title">{p.name}</span><span className="meta">{p.description}</span></div>
+      <div className="grow">
+        <span className="title">{p.name}</span><span className="meta">{p.description}</span>
+        {asking && !p.added && (
+          <form className="stack" onSubmit={add} aria-label={`Connect ${p.name}`}>
+            <div className="field">
+              <label htmlFor={keyId}>{p.token_label} (optional)</label>
+              <input id={keyId} className="input mono" type="password" value={token} onChange={(e) => setToken(e.target.value)}
+                autoComplete="off" spellCheck={false} autoFocus />
+              <span className="hint">Leave it empty to use the free tier. The key is stored encrypted with your connections.</span>
+            </div>
+            <div className="row-flex">
+              <button type="button" className="btn ghost sm" onClick={() => { setAsking(false); setToken(""); }}>Cancel</button>
+              <button type="submit" className="btn primary sm" disabled={busy}>{busy ? "Connecting…" : "Connect"}</button>
+            </div>
+          </form>
+        )}
+      </div>
       <div className="side">
         {p.added
           ? <span className="badge success">Added</span>
-          : <button className="btn sm" onClick={add} disabled={busy} aria-label={`Connect ${p.name}`}>{busy ? "Connecting…" : "Connect"}</button>}
+          : !asking && <button className="btn sm" onClick={() => (p.token_header ? setAsking(true) : add())} disabled={busy}
+              aria-label={`Connect ${p.name}`}>{busy ? "Connecting…" : "Connect"}</button>}
       </div>
     </div>
   );
@@ -292,10 +313,10 @@ export default function ConnectionsPage() {
       setError((e as Error).message);
     }
   };
-  const addPreset = async (p: McpPreset) => {
+  const addPreset = async (p: McpPreset, token = "") => {
     setPresetError("");
     try {
-      await api.post(`/mcp/presets/${encodeURIComponent(p.id)}`, {});
+      await api.post(`/mcp/presets/${encodeURIComponent(p.id)}`, token ? { token } : {});
       changed();
     } catch (e) {
       setPresetError((e as Error).message);
@@ -356,7 +377,7 @@ export default function ConnectionsPage() {
               <section className="stack" aria-label="Popular apps">
                 <div className="row-flex between wrap">
                   <h2>{hasServers ? "Popular apps" : "Connect your first app"}</h2>
-                  <span className="hint">You sign in with your own account. No API keys.</span>
+                  <span className="hint">You sign in with your own account. A few apps also take an optional API key.</span>
                 </div>
                 {presetError && <div className="banner" role="alert">{presetError}</div>}
                 <div className="list app-list">{presets.map((p) => <PresetCard key={p.id} p={p} onAdd={addPreset} />)}</div>

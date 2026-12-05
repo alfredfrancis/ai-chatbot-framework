@@ -25,6 +25,7 @@ CODES: dict[str, dict] = {}
 TOKENS: set[str] = set()
 REFRESH: dict[str, str] = {}
 REFRESHES: list[str] = []  # every refresh request, by the refresh token it sent (GET /_refreshes)
+API_KEY = "notes-api-key"  # a fixed key, as services that take an API key instead of signing in accept
 
 mcp = MCPServer("notes")
 
@@ -120,7 +121,7 @@ class RequireBearer:
         if scope["type"] == "http":
             headers = dict(scope["headers"])
             auth = headers.get(b"authorization", b"").decode()
-            if not auth.startswith("Bearer ") or auth[7:] not in TOKENS:
+            if not auth.startswith("Bearer ") or (auth[7:] not in TOKENS and auth[7:] != API_KEY):
                 host = headers.get(b"host", b"localhost").decode()
                 resp = JSONResponse(
                     {"error": "unauthorized"},

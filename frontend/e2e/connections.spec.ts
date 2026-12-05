@@ -180,3 +180,40 @@ test("add a popular app in one click and sign in", async ({ page }) => {
   const json = JSON.parse(await page.getByLabel("Configuration (JSON)").inputValue());
   expect(json.mcpServers.notes).toEqual({ url: `http://127.0.0.1:${PORTS.oauth}/mcp` });
 });
+
+test("connect an app that takes an optional API key", async ({ page }) => {
+  await signUp(page);
+  await nav(page).getByRole("link", { name: "Connections" }).click();
+  const apps = page.getByRole("region", { name: "Popular apps" });
+  await expect(apps.getByTestId("preset-parallel")).toContainText("Parallel Search");
+
+  // Parallel asks for its key first; Cancel goes back without adding anything.
+  await apps.getByRole("button", { name: "Connect Parallel Search" }).click();
+  const parallel = apps.getByRole("form", { name: "Connect Parallel Search" });
+  await expect(parallel.getByLabel("Parallel API key (optional)")).toBeFocused();
+  await parallel.getByRole("button", { name: "Cancel" }).click();
+  await expect(parallel).toHaveCount(0);
+
+  await apps.getByRole("button", { name: "Connect Keyed Notes" }).click();
+  const form = apps.getByRole("form", { name: "Connect Keyed Notes" });
+  await form.getByLabel("Notes API key (optional)").fill("notes-api-key");
+  await shot(page, "09c-connections-api-key");
+  await form.getByRole("button", { name: "Connect" }).click();
+  await expect(apps.getByTestId("preset-notes-key")).toContainText("Added");
+
+  // The key stands in for signing in.
+  const row = page.getByTestId("server-notes-key");
+  await expect(row).toContainText("Connected");
+  await expect(row.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Edit as JSON" }).click();
+  const json = JSON.parse(await page.getByLabel("Configuration (JSON)").inputValue());
+  expect(json.mcpServers["notes-key"]).toEqual({
+    url: `http://127.0.0.1:${PORTS.oauth}/mcp`,
+    headers: { Authorization: "Bearer notes-api-key" },
+  });
+
+  await nav(page).getByRole("link", { name: "New chat" }).click();
+  await say(page, 'tool: mcp_call {"server": "notes-key", "tool": "get_secret_note", "arguments": {}}');
+  await expect(lastAssistant(page)).toContainText("pineapple");
+});
