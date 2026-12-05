@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentProps, type FormEvent, type KeyboardEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type KeyboardEvent } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -8,7 +8,7 @@ import { Topbar, useApp } from "../App";
 import { BudgetNote } from "../components/BudgetNote";
 import { MoreMenu } from "../components/Menu";
 import ChatView from "../openui/ChatView";
-import { MARKDOWN, MarkdownDoc } from "../components/MarkdownDoc";
+import { keepFileUrls, MARKDOWN, MarkdownDoc, useFileComponents } from "../components/MarkdownDoc";
 import { IconArrowUp, IconBack, IconChat, IconCheck, IconChevron, IconCopy, IconDownload, IconExpand, IconShrink, IconFile, IconImage, IconPanel, IconPaperclip, IconSpark, IconTrash, IconX, Gauge, Keys, Mark, Wave } from "../components/icons";
 
 // Navigation keys whose pending message was already sent (guards against double effects).
@@ -370,11 +370,18 @@ function Pre({ node, children, ...rest }: ComponentProps<"pre"> & { node?: HastN
 }
 const MD_COMPONENTS: Components = { pre: Pre as Components["pre"] };
 
+/** A reply's markdown: code blocks and views, plus images and links into Files (file:///workspace/…). */
+function useReplyComponents(onOpenDoc?: (path: string) => void): Components {
+  const files = useFileComponents("", onOpenDoc);
+  return useMemo(() => ({ ...files, ...MD_COMPONENTS }), [files]);
+}
+
 export function Thread({ entries, running, queued, onPrompt, chatId = null, onOpenDoc }: {
   entries: Entry[]; running: boolean; queued: Outgoing[]; onPrompt: (text: string) => void; chatId?: string | null;
   onOpenDoc?: (path: string) => void;
 }) {
   const items = group(entries);
+  const components = useReplyComponents(onOpenDoc);
   const toolBusy = running && entries.some((e) => e.kind === "tool" && !inBackground(e.call) && (e.call.status === "pending" || e.call.status === "in_progress"));
   const streaming = running && entries[entries.length - 1]?.kind === "text"; // the reply itself shows progress
   const last = items[items.length - 1];
@@ -394,7 +401,7 @@ export function Thread({ entries, running, queued, onPrompt, chatId = null, onOp
             <div className="body">
               {it.blocks.map((b) => b.kind === "text" ? (
                 <ViewContext.Provider key={b.key} value={{ live, onPrompt }}>
-                  <div className="answer" data-testid="assistant-msg"><Markdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>{b.text}</Markdown></div>
+                  <div className="answer" data-testid="assistant-msg"><Markdown remarkPlugins={[remarkGfm]} components={components} urlTransform={keepFileUrls}>{b.text}</Markdown></div>
                 </ViewContext.Provider>
               ) : !live && !b.calls.some(inBackground) ? (
                 <StepsFold key={b.key} calls={b.calls} running={running} />
