@@ -70,6 +70,7 @@ async def test_prompt_order_and_rules(client, user):
         ".acf/chats/",
         "No filler",
         "![what it shows](file:///workspace/",
+        "Images from web addresses do not show in the chat",
     ):
         assert rule in system
 
