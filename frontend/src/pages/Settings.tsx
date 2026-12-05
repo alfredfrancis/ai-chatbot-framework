@@ -175,7 +175,7 @@ function Defaults({ s, onSaved }: { s: Settings; onSaved: Update }) {
       <div>
         <div className="row-flex between">
           <h2 id="models-title">New chats</h2>
-          <span className="hint" role="status">{msg}</span>
+          <span className="hint status-ok" role="status">{msg}</span>
         </div>
         <p className="lead">New chats start on these. You can switch model and effort in any chat, next to the message box.</p>
       </div>
@@ -257,7 +257,7 @@ function ModelRow({ m, s, onSaved }: { m: ModelEntry; s: Settings; onSaved: Upda
           </div>
         </form>
       )}
-      {error && <div className="banner" role="alert" style={{ flexBasis: "100%" }}>{error}</div>}
+      {error && <div className="banner full-basis" role="alert">{error}</div>}
     </div>
   );
 }
@@ -299,7 +299,7 @@ function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: S
           </div>
         </div>
         <div className="side">
-          {key.msg && <span className="hint" role="status">{key.msg}</span>}
+          {key.msg && <span className="hint status-ok" role="status">{key.msg}</span>}
           {own && <button type="button" className={`btn sm${editing ? " on" : ""}`} aria-expanded={editing} onClick={() => setEditing(!editing)}>
             {p.has_api_key ? "Change key" : serverKey ? "Use my own key" : "Add key"}
           </button>}
@@ -326,7 +326,7 @@ function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: S
                 <span className="hint">{p.id === "openai" ? "For any OpenAI-compatible server: Ollama, OpenRouter, vLLM, LiteLLM. " : ""}Leave empty for the provider's own.</span>
               </div>
             ) : (
-              <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => setAdvanced(true)}>Use a custom server address</button>
+              <button type="button" className="btn ghost sm self-start" onClick={() => setAdvanced(true)}>Use a custom server address</button>
             )}
             {key.error && <div className="banner" role="alert">{key.error}</div>}
             <div className="row-flex wrap">
@@ -344,7 +344,7 @@ function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: S
           <input id={`new-${p.id}`} className="input mono" placeholder={p.id === "openai" ? "Another model id, e.g. llama3.1:8b" : p.id === "kado" ? "Another model id, e.g. kado-overflow" : "Another model id"}
             value={modelId} onChange={(e) => setModelId(e.target.value)} />
           <button className="btn sm" type="submit" disabled={!modelId.trim()}>Add model</button>
-          {add.error && <div className="banner" role="alert" style={{ flexBasis: "100%" }}>{add.error}</div>}
+          {add.error && <div className="banner full-basis" role="alert">{add.error}</div>}
         </form>
       )}
     </section>
@@ -365,7 +365,7 @@ function Providers({ s, onSaved }: { s: Settings; onSaved: Update }) {
       </div>
       {listed.map((p) => <Provider key={p.id} p={p} s={s} onSaved={onSaved} startOpen={extra.includes(p.id)} />)}
       {more.length > 0 && (
-        <select className="input" aria-label="Add a provider" style={{ alignSelf: "flex-start", width: "auto" }} value=""
+        <select className="input self-start auto-w" aria-label="Add a provider" value=""
           onChange={(e) => { if (e.target.value) setExtra((x) => [...x, e.target.value]); }}>
           <option value="">Add a provider…</option>
           {more.map((x) => <option key={x} value={x}>{x}</option>)}
@@ -418,7 +418,7 @@ export function SettingsLayout() {
                 ))}
               </div>
             ))}
-            {version && <p className="hint version" data-testid="app-version">AI Chatbot Framework {version}</p>}
+            {version && <p className="hint version" data-testid="app-version">AI Chatbot Framework <span className="ver">{version}</span></p>}
           </nav>
           <div className="settings-main">
             {here && <Link className="settings-back" to="/settings"><IconBack />All settings</Link>}
@@ -518,7 +518,7 @@ export function UsageBudgetPage() {
             <span style={{ width: `${Math.min(100, budget.percent)}%` }} />
           </div>
           <div className="row-flex between wrap">
-            <span className="hint" role="status">{notice}</span>
+            <span className="hint status-ok" role="status">{notice}</span>
             {!budget.company_capped && <button type="button" className="btn sm" onClick={() => setAsking(true)}>Ask for more</button>}
           </div>
         </section>
@@ -553,6 +553,7 @@ export function ModelsPage() {
   return (
     <div className="page-inner">
       <PageHeader title="Models" lead="Choose the models your agent thinks with." />
+      {!s && <div className="page-skeleton" aria-hidden="true"><span /><span /><span /></div>}
       {s && <Defaults s={s} onSaved={setS} />}
       {s && <Providers s={s} onSaved={setS} />}
     </div>

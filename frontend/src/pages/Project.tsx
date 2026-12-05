@@ -45,7 +45,14 @@ export default function ProjectPage() {
   }, [id, navigate]);
   useEffect(() => { setData(null); setEditing(null); load(); }, [load]);
 
-  if (!data) return <Topbar crumb="Projects" crumbTo="/projects" title="" />;
+  if (!data) {
+    return (
+      <>
+        <Topbar crumb="Projects" crumbTo="/projects" title="" />
+        <div className="page"><div className="page-inner wide"><div className="page-skeleton" aria-hidden="true"><span /><span /><span /></div></div></div>
+      </>
+    );
+  }
   const { project: p, chats, tasks } = data;
 
   const edit = (what: Editing) => { setError(""); setDraft({ name: p.name, description: p.description, instructions: p.instructions, folder: p.folder }); setEditing(what); };
@@ -126,8 +133,9 @@ export default function ProjectPage() {
                     <Link className="lrow" to={`/c/${c.id}`}>
                       <span className="grow">
                         <span className="title">{c.title}</span>
-                        <span className="meta">{c.task_id ? "From a task · " : ""}{when(c.updated_at)}</span>
+                        {c.task_id && <span className="meta">From a task</span>}
                       </span>
+                      <span className="side"><span className="when">{when(c.updated_at)}</span></span>
                     </Link>
                   </div>
                 ))}

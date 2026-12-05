@@ -114,6 +114,7 @@ export function TaskForm({ initial, projectId, onDone, onCancel }: { initial?: T
 
   return (
     <form className="card" onSubmit={submit} aria-label="New task">
+      {!projectId && <h2>{initial ? initial.name : "New task"}</h2>}
       <div className="field">
         <label htmlFor="task-name">Name</label>
         <input id="task-name" className="input" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Morning briefing" />
@@ -233,6 +234,7 @@ export default function TasksPage() {
           </PageHeader>
           {creating && <TaskForm key={template?.name ?? ""} initial={template} onCancel={() => setCreating(false)}
             onDone={() => { setCreating(false); load(); refresh(); }} />}
+          {tasks === null && !creating && <div className="page-skeleton" aria-hidden="true"><span /><span /><span /></div>}
           {tasks && tasks.length === 0 && !creating && (
             <>
               <section className="empty-state" aria-labelledby="no-tasks">
@@ -261,7 +263,7 @@ export default function TasksPage() {
           )}
           {tasks && tasks.length > 0 && (
             <div className="list">
-              <div className="list-head"><span style={{ flex: 1 }}>Task</span><span>Status</span></div>
+              <div className="list-head"><span className="grow">Task</span><span>Status</span></div>
               {tasks.map((t) => (
                 <div className="lrow" key={t.id} data-testid={`task-${t.name}`}>
                   <div className="grow">

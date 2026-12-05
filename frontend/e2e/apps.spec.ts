@@ -53,6 +53,7 @@ test("the agent makes a Cockpit app; the user moves tasks and the agent reacts",
   await expect(quadrant(page, "Drop")).toContainText("Newsletter");
   await expect(page.getByText("Open to-dos")).toBeVisible();
   await expect(page.locator(".oui-stat").first()).toContainText("3");
+  await expect(page.locator(".topbar").getByRole("link", { name: "Apps" })).toHaveAttribute("href", "/apps");
   await shot(page, "40-app-cockpit");
 
   // Move with the menu (keyboard and phone), then by dragging.

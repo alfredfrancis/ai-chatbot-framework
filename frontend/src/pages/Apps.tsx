@@ -24,8 +24,9 @@ export default function AppsPage() {
                 <div className="tile" aria-hidden="true"><IconApp /></div>
                 <div className="grow">
                   <span className="title">{a.title}</span>
-                  {(a.error || a.description) && <span className="meta">{a.error ? "Needs fixing" : a.description}</span>}
+                  {a.description && <span className="meta">{a.description}</span>}
                 </div>
+                {a.error && <div className="side"><span className="badge warning">Needs fixing</span></div>}
               </Link>
             ))}
           </div>

@@ -189,7 +189,7 @@ export function PeoplePage() {
         <input className="input search" type="search" aria-label="Search people" placeholder="Search by name or email"
           value={q} maxLength={200} onChange={(e) => { setQ(e.target.value); setOffset(0); }} />
         <span className="row-flex wrap">
-          <span className="hint" role="status">{msg}</span>
+          <span className="hint status-ok" role="status">{msg}</span>
           {page && <span className="hint" data-testid="people-count">{page.total === 1 ? "1 person" : `${page.total} people`}</span>}
         </span>
       </div>
@@ -433,14 +433,14 @@ export function BudgetsPage() {
           {isOwner
             ? <button type="submit" className="btn primary">Save budgets</button>
             : <span className="hint">Only an owner can change the company's budget policy.</span>}
-          <span className="hint" role="status">{msg}</span>
+          <span className="hint status-ok" role="status">{msg}</span>
         </div>
       </form>
 
-      <section className="stack" aria-labelledby="budget-requests-title" style={{ marginTop: 24 }}>
+      <section className="stack mt-6" aria-labelledby="budget-requests-title">
         <div className="row-flex between wrap">
           <h2 id="budget-requests-title">Budget requests</h2>
-          <span className="hint" role="status">{reqMsg}</span>
+          <span className="hint status-ok" role="status">{reqMsg}</span>
         </div>
         {pending.length === 0 ? (
           <p className="hint">No pending requests.</p>
@@ -764,7 +764,7 @@ export function SigninPage() {
           <section className="card signin" aria-labelledby="signup-domains">
             <div className="row-flex between wrap">
               <h2 id="signup-domains">Who can sign up</h2>
-              <span className="hint" role="status">{msg}</span>
+              <span className="hint status-ok" role="status">{msg}</span>
             </div>
             <p className="hint" data-testid="signup-mode">{signupDescription(settings)}</p>
             {settings.allowed_domains.length > 0 && (
@@ -795,7 +795,7 @@ export function SigninPage() {
           <section className="card signin" aria-labelledby="sso-heading">
             <div className="row-flex between wrap">
               <h2 id="sso-heading">Single sign-on (OIDC)</h2>
-              <span className="hint" role="status">{ssoMsg}</span>
+              <span className="hint status-ok" role="status">{ssoMsg}</span>
             </div>
             <p className="hint">
               Let colleagues sign in with your company identity provider (Okta, Google Workspace, Microsoft Entra). Redirect URI:{" "}
@@ -1002,7 +1002,7 @@ export function UsagePage() {
       actions={report && (
         <div className="row-flex">
           <label className="sr-only" htmlFor="usage-month">Month</label>
-          <select id="usage-month" className="input" style={{ width: "auto" }} value={month} onChange={(e) => load(e.target.value)}>
+          <select id="usage-month" className="input auto-w" value={month} onChange={(e) => load(e.target.value)}>
             {report.trend.map((t) => (
               <option key={t.month} value={t.month}>{monthLabel(t.month)}</option>
             ))}
@@ -1015,7 +1015,7 @@ export function UsagePage() {
       {report && (
         <>
           {report.unpriced_models.length > 0 && (
-            <div className="banner" role="status" data-testid="unpriced-banner">
+            <div className="banner warning" role="status" data-testid="unpriced-banner">
               Unpriced {report.unpriced_models.length === 1 ? "model" : "models"} ({report.unpriced_models.join(", ")}): billed calls use the provider's highest known rates until priced below.
             </div>
           )}
@@ -1031,7 +1031,8 @@ export function UsagePage() {
                 <div className="trend-row" key={t.month}>
                   <span className="trend-label">{monthLabel(t.month)}</span>
                   <div className="trend-track" aria-hidden="true">
-                    <div className="trend-fill" style={{ width: `${Math.round((t.cost_micros / maxTrend) * 100)}%` }} />
+                    <div className={t.cost_micros > 0 ? "trend-fill nonzero" : "trend-fill"}
+                      style={{ width: `${t.cost_micros > 0 ? Math.round((t.cost_micros / maxTrend) * 100) : 0}%` }} />
                   </div>
                   <span className="trend-val">{dollars(t.cost_micros)}</span>
                 </div>
@@ -1051,8 +1052,8 @@ export function UsagePage() {
                   {report.by_person.map((p) => (
                     <tr key={p.user_id} aria-label={p.name}>
                       <td className="person"><span className="title">{p.name}</span>{p.email && <span className="meta">{p.email}</span>}</td>
-                      <td className="when">{p.calls}</td>
-                      <td className="when">{tokenSum(p.input_tokens + p.cache_read_tokens + p.cache_write_tokens)} / {tokenSum(p.output_tokens)}</td>
+                      <td className="when">{p.calls}<span className="phone-label"> {p.calls === 1 ? "call" : "calls"}</span></td>
+                      <td className="when"><span className="phone-label">Tokens: </span>{tokenSum(p.input_tokens + p.cache_read_tokens + p.cache_write_tokens)} / {tokenSum(p.output_tokens)}</td>
                       <td className="spend">{dollars(p.cost_micros)}</td>
                     </tr>
                   ))}
@@ -1076,8 +1077,8 @@ export function UsagePage() {
                         <span className="title mono">{m.model}</span>
                         {m.unpriced && <span className="badge warning">Unpriced</span>}
                       </td>
-                      <td className="when">{m.calls}</td>
-                      <td className="when">{tokenSum(m.input_tokens + m.cache_read_tokens + m.cache_write_tokens)} / {tokenSum(m.output_tokens)}</td>
+                      <td className="when">{m.calls}<span className="phone-label"> {m.calls === 1 ? "call" : "calls"}</span></td>
+                      <td className="when"><span className="phone-label">Tokens: </span>{tokenSum(m.input_tokens + m.cache_read_tokens + m.cache_write_tokens)} / {tokenSum(m.output_tokens)}</td>
                       <td className="spend">{dollars(m.cost_micros)}</td>
                     </tr>
                   ))}
@@ -1092,7 +1093,7 @@ export function UsagePage() {
         <section className="stack" aria-labelledby="prices-title">
           <div className="row-flex between wrap">
             <h2 id="prices-title">Model prices</h2>
-            <span className="hint" role="status">{priceMsg}</span>
+            <span className="hint status-ok" role="status">{priceMsg}</span>
           </div>
           <p className="hint">Rates per million tokens. Custom prices apply to future model calls.</p>
           <div className="table-wrap">
@@ -1113,6 +1114,7 @@ export function UsagePage() {
                           : <span className="badge plain">Default</span>}
                     </td>
                     <td className="when">
+                      <span className="phone-label">Rates: </span>
                       {m.input_micros != null
                         ? `${dollars(m.input_micros)} / ${dollars(m.output_micros!)} / ${dollars(m.cache_read_micros!)} / ${dollars(m.cache_write_micros!)}`
                         : "Not set (uses max provider rates)"}

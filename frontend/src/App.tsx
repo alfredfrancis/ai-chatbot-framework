@@ -179,6 +179,8 @@ function CommandMenu({ commands, onClose }: { commands: Command[]; onClose: () =
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
 
+const whenShort = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
 function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [apps, setApps] = useState<AppSummary[]>([]);
@@ -218,11 +220,12 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   useEffect(refresh, [refresh]);
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
 
-  // Keyboard: ⌘K / Ctrl+K command menu, C new chat, G then a letter to go somewhere.
+  // Keyboard: ⌘K / Ctrl+K command menu, Esc closes drawer, C new chat, G then a letter to go somewhere.
   useEffect(() => {
     let pendingG = 0;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setCmdOpen((o) => !o); return; }
+      if (e.key === "Escape" && navOpen && !cmdOpen && !notifOpen) { e.preventDefault(); setNavOpen(false); return; }
       if (cmdOpen || typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (pendingG && Date.now() - pendingG < 1200) {
@@ -236,7 +239,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cmdOpen, navigate, go]);
+  }, [cmdOpen, navOpen, notifOpen, navigate, go]);
 
   // Signing back in starts at home, wherever the person signed out from.
   const signOut = async () => { await api.post("/auth/logout").catch(() => {}); acp.close(); navigate("/", { replace: true }); onSignOut(); };
@@ -325,10 +328,12 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                 {notifications.map((n) => (
                   <button key={n.id} type="button" className={`lrow notif-item${n.read_at ? "" : " unread"}`}
                     onClick={() => { if (!n.read_at) markRead(n.id); setNotifOpen(false); if (n.link) navigate(n.link); }}>
-                    <div className="grow" style={{ textAlign: "left" }}>
-                      <div className="title">{n.title}</div>
-                      {n.body && <div className="meta">{n.body}</div>}
-                    </div>
+                    {!n.read_at && <span className="notif-dot" aria-hidden="true" />}
+                    <span className="grow">
+                      <span className="title">{n.title}</span>
+                      {n.body && <span className="meta">{n.body}</span>}
+                    </span>
+                    {n.created_at && <span className="side"><span className="when">{whenShort(n.created_at)}</span></span>}
                   </button>
                 ))}
               </div>

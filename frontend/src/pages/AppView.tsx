@@ -164,16 +164,23 @@ export default function AppPage() {
   if (missing) {
     return (
       <>
-        <Topbar crumb="Apps" title={id} />
+        <Topbar crumb="Apps" crumbTo="/apps" title={id} />
         <div className="page"><div className="page-inner"><div className="empty">This app doesn’t exist any more. Ask the agent to make it again.</div></div></div>
       </>
     );
   }
-  if (!app) return <Topbar crumb="Apps" title={id} />;
+  if (!app) {
+    return (
+      <>
+        <Topbar crumb="Apps" crumbTo="/apps" title={id} />
+        <div className="page"><div className="page-inner wide"><div className="page-skeleton" aria-hidden="true"><span /><span /><span /></div></div></div>
+      </>
+    );
+  }
 
   return (
     <>
-      <Topbar crumb="Apps" title={app.title}>
+      <Topbar crumb="Apps" crumbTo="/apps" title={app.title}>
         {app.running && <span className="app-working" role="status"><span className="live-dot" aria-hidden="true" />Agent working…</span>}
         <button className={`btn ghost sm app-chat-toggle${chatOpen ? " on" : ""}`} aria-label="App chat" aria-expanded={chatOpen}
           aria-controls="app-chat" title={chatOpen ? "Hide chat" : "Change this app in a chat"} onClick={toggleChat}>
