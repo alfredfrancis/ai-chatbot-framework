@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { lastAssistant, nav, say, shot, signUp } from "./helpers";
+import { lastAssistant, nav, openSettings, say, shot, signUp } from "./helpers";
 
 const SKILL = `---
 name: weekly-update
@@ -33,7 +33,7 @@ test("every page has at most one filled button, and the sidebar hides zero count
   await expect(nav(page).getByRole("link", { name: "Tasks" })).toHaveText("Tasks");
   await expect(nav(page).getByRole("link", { name: "Connections" })).toHaveText("Connections");
   await expect(nav(page).getByRole("link", { name: /^Skills/ })).toHaveText("Skills11");
-  // New chat is a plain button with its shortcut; sign out lives in Settings.
+  // New chat is a plain button with its shortcut; sign out lives in the account menu and Settings.
   await expect(nav(page).getByRole("link", { name: "New chat C", exact: true })).toBeVisible();
   await expect(nav(page).getByRole("button", { name: "Sign out" })).toHaveCount(0);
 
@@ -93,13 +93,23 @@ test("skills: yours apart from the built-in ones, drop anywhere, actions in a me
   await expect(mine.getByTestId("skill-weekly-update")).toBeVisible();
 });
 
-test("settings: sections, cancel, and signing out from Account", async ({ page }) => {
+test("settings: grouped pages, cancel, and signing out from Account", async ({ page }) => {
   await signUp(page);
-  await nav(page).getByRole("link", { name: "Settings" }).click();
-  const sections = page.getByRole("navigation", { name: "Settings sections" });
-  await expect(sections.getByRole("link", { name: "Models" })).toHaveAttribute("aria-current", "true");
+  await openSettings(page);
+  // Settings opens on Account; its menu groups pages by who they are for, and a member has no Workspace group.
+  const menu = page.getByRole("navigation", { name: "Settings" });
+  await expect(menu.getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
+  await expect(menu.getByRole("group", { name: "You", exact: true })).toBeVisible();
+  await expect(menu.getByRole("group", { name: "Your agent" })).toBeVisible();
+  await expect(menu.getByRole("group", { name: "Workspace" })).toHaveCount(0);
+  const account = page.getByRole("region", { name: "Account" });
+  await expect(account).toContainText("Maya");
+  await expect(account).toContainText("Member");
+  await shot(page, "62-settings-account");
 
   // Cancel puts back what is saved, and closes the key form.
+  await openSettings(page, "Models");
+  await expect(page).toHaveURL(/\/settings\/models$/);
   const openai = page.getByRole("region", { name: "OpenAI" });
   await openai.getByRole("button", { name: "Add key" }).click();
   await openai.getByLabel("OpenAI server address").fill("http://elsewhere.example/v1");
@@ -108,11 +118,7 @@ test("settings: sections, cancel, and signing out from Account", async ({ page }
   await openai.getByRole("button", { name: "Add key" }).click();
   await expect(openai.getByLabel("OpenAI server address")).toHaveValue("");
 
-  await sections.getByRole("link", { name: "Account" }).click();
-  await expect(sections.getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "true");
-  const account = page.getByRole("region", { name: "Account" });
-  await expect(account).toContainText("Maya");
-  await shot(page, "62-settings-account");
+  await menu.getByRole("link", { name: "Account" }).click();
   await account.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
 });

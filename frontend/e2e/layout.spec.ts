@@ -21,7 +21,7 @@ test("sidebar keeps full-height rows with many chats, and home lines up", async 
     expect(await r.evaluate((el) => [el.clientHeight, el.scrollHeight])).toEqual([40, 40]);
   }
   // Only the recent chats scroll; the account row stays pinned and visible.
-  await expect(sidebar.getByRole("link", { name: "Settings" })).toBeInViewport();
+  await expect(sidebar.getByRole("button", { name: /account menu$/ })).toBeInViewport();
   expect(await sidebar.locator(".recents").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   await expect(sidebar.getByRole("button", { name: "Search or run a command" })).toBeVisible();
   await shot(page, "sidebar-many-chats");

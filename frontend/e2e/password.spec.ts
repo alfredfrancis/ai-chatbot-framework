@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { nav, shot, signUp } from "./helpers";
+import { nav, openSettings, shot, signUp } from "./helpers";
 
 const greeting = /^Good (morning|afternoon|evening), Maya\.$/;
 
@@ -17,7 +17,7 @@ test("change your password in Settings", async ({ page, browser }) => {
   await signIn(laptop, email, "correct horse battery");
   await expect(laptop.getByRole("heading", { name: greeting })).toBeVisible();
 
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page);
   const account = page.getByRole("region", { name: "Account" });
   await account.getByRole("button", { name: "Change password" }).click();
   const form = account.getByRole("form", { name: "Change password" });
@@ -56,7 +56,7 @@ test("change your password in Settings", async ({ page, browser }) => {
 
 test("cancel leaves the password as it was", async ({ page }) => {
   await signUp(page);
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page);
   const account = page.getByRole("region", { name: "Account" });
   const toggle = account.getByRole("button", { name: "Change password" });
   await toggle.click();
@@ -73,7 +73,7 @@ test.describe("on a phone in light mode", () => {
   test("the password form fits", async ({ page }) => {
     await signUp(page);
     await page.getByRole("button", { name: "Open menu" }).click();
-    await nav(page).getByRole("link", { name: "Settings" }).click();
+    await openSettings(page, "Account");
     const account = page.getByRole("region", { name: "Account" });
     await account.getByRole("button", { name: "Change password" }).click();
     await account.getByLabel("Current password").fill("correct horse battery");

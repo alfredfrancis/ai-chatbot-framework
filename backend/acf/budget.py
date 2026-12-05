@@ -327,14 +327,14 @@ def submit_request(
             "budget_approved",
             f"Budget increase approved ({dollars(amount_micros)})",
             f"Added {dollars(amount_micros)} to your budget for {month_key} automatically.",
-            "/settings",
+            "/settings/usage",
         )
         notifications.notify_admins(
             db,
             "budget_approved",
             f"{who} received {dollars(amount_micros)} extra budget (auto-approved)",
             clean_reason,
-            "/admin/budgets",
+            "/settings/workspace/budgets",
             exclude_user_id=user.id,
         )
     else:
@@ -343,7 +343,7 @@ def submit_request(
             "budget_requested",
             f"{who} asked for {dollars(amount_micros)} more budget",
             clean_reason,
-            "/admin/budgets",
+            "/settings/workspace/budgets",
             exclude_user_id=user.id,
         )
     return req
@@ -445,6 +445,6 @@ def decide_request(db: Session, actor_id: int, request_id: int, approve: bool, n
             "budget_declined",
             f"Budget request declined ({dollars(req.amount_micros)})",
             clean_note or f"Your request for {dollars(req.amount_micros)} extra in {req.month} was declined.",
-            "/settings",
+            "/settings/usage",
         )
     return req

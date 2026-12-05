@@ -37,6 +37,46 @@ export async function say(page: Page, text: string) {
 export const lastAssistant = (page: Page) => page.getByTestId("assistant-msg").last();
 export const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
 
+/** Open the account menu at the foot of the sidebar (Settings, Admin for admins, Sign out). */
+export async function accountMenu(page: Page) {
+  await nav(page).getByRole("button", { name: /account menu$/ }).click();
+  const menu = page.getByRole("menu", { name: "Account" });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** Go to Settings from the account menu, then to one of its pages by its name in the Settings menu: beside the
+ *  page on wide screens, the Settings page itself on narrower ones. Settings opens on Account. */
+export async function openSettings(page: Page, section?: string) {
+  await (await accountMenu(page)).getByRole("menuitem", { name: "Settings" }).click();
+  if (!section) return expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  await settingsPage(page, section);
+}
+
+/** Already in Settings: go to one of its pages. */
+export async function settingsPage(page: Page, section: string) {
+  const side = page.getByRole("navigation", { name: "Settings" });
+  const link = (await side.isVisible()) ? side.getByRole("link", { name: section, exact: true })
+    : page.getByRole("link", { name: section, exact: true }).filter({ visible: true });
+  await link.click();
+  await expect(page.getByRole("heading", { name: section, level: 1 })).toBeVisible();
+}
+
+/** Admins and owners: Settings › Workspace › People, from the account menu. */
+export async function openAdmin(page: Page) {
+  await (await accountMenu(page)).getByRole("menuitem", { name: "Admin" }).click();
+  await expect(page.getByRole("heading", { name: "People", level: 1 })).toBeVisible();
+}
+
+/** The account menu offers no Admin entry (a member), then closes again. */
+export async function expectNoAdmin(page: Page) {
+  const menu = await accountMenu(page);
+  await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Admin" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+}
+
 /** Once the agent has finished, open every folded group of steps so each step row shows. */
 export async function openSteps(page: Page, scope = page.locator("body")) {
   await expect(scope.getByTestId("steps-summary").first()).toBeVisible(); // a finished group of steps folds

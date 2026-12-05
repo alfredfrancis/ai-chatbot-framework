@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { lastAssistant, nav, say, shot, signUp } from "./helpers";
+import { lastAssistant, nav, openSettings, say, shot, signUp } from "./helpers";
 
 test("pick a chat's model and effort in the message box", async ({ page }) => {
   await signUp(page);
@@ -34,7 +34,7 @@ test("pick a chat's model and effort in the message box", async ({ page }) => {
 
 test("the model list: turn models on and off, set a token window, choose the default", async ({ page }) => {
   await signUp(page);
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page, "Models");
   const anthropic = page.getByRole("region", { name: "Anthropic" });
   const openai = page.getByRole("region", { name: "OpenAI" });
   // Each provider holds its own models.
@@ -52,7 +52,7 @@ test("the model list: turn models on and off, set a token window, choose the def
   await anthropic.getByRole("button", { name: "Save token window" }).click();
   await expect(anthropic.getByTestId("model-row").filter({ hasText: "Claude Opus 5.5" })).toContainText("64K token window");
   // Default model and effort for new chats: saved as they change.
-  const models = page.getByRole("region", { name: "Models" });
+  const models = page.getByRole("region", { name: "New chats" });
   await page.getByLabel("Default model", { exact: true }).selectOption({ label: "Claude Sonnet 5.5" });
   await expect(models.getByRole("status")).toHaveText("Saved");
   await expect(anthropic.getByTestId("model-row").filter({ hasText: "Claude Sonnet 5.5" })).toContainText("Default");

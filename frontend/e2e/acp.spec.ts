@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { lastAssistant, nav, openSteps, PORTS, say, shot, signUp } from "./helpers";
+import { lastAssistant, nav, openSettings, openSteps, PORTS, say, shot, signUp } from "./helpers";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const py = process.env.PYTHON ?? `${root}.venv/bin/python`;
@@ -47,8 +47,7 @@ test("web chat runs over ACP, and other apps connect with an access token", asyn
   expect(sockets.some((u) => u.endsWith("/api/acp"))).toBe(true);
 
   // External access is off until a token is created.
-  await nav(page).getByRole("link", { name: "Settings" }).click();
-  await expect(page.getByRole("heading", { name: "External apps" })).toBeVisible();
+  await openSettings(page, "External apps");
   await expect(page.getByTestId("acp-token-status")).toHaveText("No token. Other apps can't connect.");
   await expect(page.getByLabel("ACP address")).toHaveValue(ACP_URL);
   await page.getByRole("button", { name: "Create access token" }).click();
@@ -89,7 +88,7 @@ test("web chat runs over ACP, and other apps connect with an access token", asyn
   }
 
   // Revoking the token turns external access off again.
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page, "External apps");
   page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Revoke token" }).click();
   await expect(page.getByTestId("acp-token-status")).toHaveText("No token. Other apps can't connect.");

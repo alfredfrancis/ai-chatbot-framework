@@ -82,7 +82,7 @@ A closer look at what AI Chatbot Framework does. The [README](../README.md) has 
   WebSocket, and so can your own apps and editors. Create an optional access token in
   **Settings → External apps** to let them in.
 - **People and roles** – one company per install. Everyone is a member, an admin or an owner. Admins manage
-  members on the **Admin → People** page (search, last active, a menu per person); owners manage everyone and
+  members on the **Settings → Workspace → People** page (search, last active, a menu per person); owners manage everyone and
   are the only ones who make someone an admin or an owner. There is always at least one active owner: the
   account `ACF_ADMIN_EMAIL` names, else the first account on the server (or, on an upgrade, the oldest one).
   - **Deactivate** signs the person out everywhere at once, refuses their password and their external apps'
@@ -97,7 +97,7 @@ A closer look at what AI Chatbot Framework does. The [README](../README.md) has 
     metadata only, never anyone's chats or files.
   - **Invites, sign-in domains, and OIDC SSO** – admins invite people with single-use links (emailed when
     `ACF_SMTP_*` is set, else copied once) and can limit self-sign-up to exact company email domains on
-    **Admin → Sign-in** (confirmed by email before the account is created). Owners can also configure OIDC
+    **Settings → Workspace → Sign-in** (confirmed by email before the account is created). Owners can also configure OIDC
     single sign-on (with PKCE, state, nonce, and optional SSO-only mode where owners keep password sign-in).
   - **Budgets & usage** (budgets off until set by an owner): a monthly budget per person, a person's own budget
     from the People page (next to what each spent this month), an optional company limit, and whether people
@@ -105,9 +105,12 @@ A closer look at what AI Chatbot Framework does. The [README](../README.md) has 
     message box; at 100% new work stops before the next model call (chats, tasks, sub-agents) until the month
     resets (a call already running finishes, and messages sent while blocked are saved without a model call).
     People can click **Ask for more** to request extra budget for the month, with optional auto-approval, an
-    admin approval queue, and in-app notifications. Settings shows "Your budget" and "Your spend this month"
-    by model; **Admin → Usage** shows spending by person and by model, a six-month trend, CSV export, and
+    admin approval queue, and in-app notifications. **Settings → Usage and budget** shows your budget and this
+    month's spend by model; **Settings → Workspace → Company usage** shows spending by person and by model, a six-month trend, CSV export, and
     model rate editing (flagging unpriced models until an admin sets their prices).
+- **Settings** in one place, opened from the account menu at the foot of the sidebar (which also signs you out):
+  **You** (Account, Usage and budget), **Your agent** (Models, Computer, External apps) and, for admins and
+  owners, **Workspace** (People, Budgets, Company usage, Sign-in, Admin log). Old `/admin/...` links redirect.
 - A calm, keyboard-friendly interface (⌘K command menu, shortcuts), dark and light themes, phone layout,
   built from a documented design system whose tokens live in `design/tokens.json`.
 - **Installable app (PWA)** – install it from the browser (Chrome/Edge: the install icon in the address

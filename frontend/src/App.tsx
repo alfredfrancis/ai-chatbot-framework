@@ -1,10 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { acp } from "./acp";
 import { api, ApiError, atLeast, type AppNotification, type AppSummary, type Budget, type ChatSummary, type Project, type User } from "./api";
 import { Dialog } from "./components/Dialog";
 import {
-  IconApp, IconBell, IconChat, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPeople, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
+  IconApp, IconBell, IconChat, IconChevron, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPeople, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
 } from "./components/icons";
 import AppPage from "./pages/AppView";
 import AppsPage, { CREATE_APP_PROMPT } from "./pages/Apps";
@@ -17,7 +17,7 @@ import FilesPage from "./pages/Files";
 import OAuthCallback from "./pages/OAuthCallback";
 import ProjectPage from "./pages/Project";
 import ProjectsPage from "./pages/Projects";
-import SettingsPage from "./pages/Settings";
+import { AccountPage, ComputerPage, ExternalAppsPage, ModelsPage, SettingsHome, SettingsLayout, UsageBudgetPage } from "./pages/Settings";
 import SkillsPage from "./pages/Skills";
 import TasksPage from "./pages/Tasks";
 
@@ -42,8 +42,63 @@ const GO = [
   { key: "k", to: "/connections", label: "Connections", icon: <IconPlug /> },
   { key: ",", to: "/settings", label: "Settings", icon: <IconGear /> },
 ];
-/** Admins and owners also go to the admin area (G then A). */
-const ADMIN_GO = { key: "a", to: "/admin", label: "Admin", icon: <IconPeople /> };
+/** Admins and owners also go to the workspace's settings (G then A). */
+const ADMIN_GO = { key: "a", to: "/settings/workspace/people", label: "Admin", icon: <IconPeople /> };
+
+/** The account row at the foot of the sidebar: a menu with Settings, Admin (for admins) and Sign out. */
+function AccountMenu({ user, admin, sandbox }: { user: User; admin: boolean; sandbox: string }) {
+  const { signOut } = useApp();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const name = user.name || user.email;
+  useEffect(() => {
+    if (!open) return;
+    list.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const onDown = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onDown); };
+  }, [open]);
+  const go = (to: string) => { setOpen(false); navigate(to); };
+  const move = (e: ReactKeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = [...(list.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+  };
+  return (
+    <div className="menu account-menu" ref={box}>
+      <button type="button" className={`account-btn${open ? " on" : ""}`} aria-label={`${name}, account menu`} aria-haspopup="menu" aria-expanded={open}
+        onClick={() => setOpen(!open)}>
+        <span className="avatar" aria-hidden="true">{name[0]}</span>
+        <span className="who">
+          <span className="name">{name}</span>
+          {sandbox && <span className="status" data-testid="sandbox-status">
+            {LIVE.includes(sandbox) && <span className="live-dot" aria-hidden="true" />}{SANDBOX_LABEL[sandbox] ?? `Sandbox ${sandbox}`}
+          </span>}
+        </span>
+        <IconChevron />
+      </button>
+      {open && (
+        <>
+          <div className="menu-scrim" aria-hidden="true" onClick={() => setOpen(false)} />
+          <div className="menu-pop" role="menu" aria-label="Account" ref={list} onKeyDown={move}>
+            <span className="grip" aria-hidden="true" />
+            <div className="menu-head"><span className="name">{name}</span><span className="meta">{user.email}</span></div>
+            <button type="button" role="menuitem" className="menu-item" onClick={() => go("/settings")}><IconGear />Settings<Keys keys={["G", ","]} /></button>
+            {admin && <button type="button" role="menuitem" className="menu-item" onClick={() => go(ADMIN_GO.to)}><IconPeople />Admin<Keys keys={["G", "A"]} /></button>}
+            <div className="menu-sep" role="separator" />
+            <button type="button" role="menuitem" className="menu-item" onClick={() => { setOpen(false); signOut(); }}><IconLogout />Sign out</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** Top bar: breadcrumb on the left, actions on the right, menu button on phones.
  *  `phoneOnly` pages carry their title in a PageHeader instead, so the bar only shows on phones (for the menu button). */
@@ -62,10 +117,10 @@ export function Topbar({ crumb, crumbTo, title, children, phoneOnly = false }: {
 }
 
 /** A page's header: its title and one line on what it is for, with the page's one action on the right. */
-export function PageHeader({ title, lead, children }: { title: string; lead: ReactNode; children?: ReactNode }) {
+export function PageHeader({ title, lead, children, id }: { title: string; lead: ReactNode; children?: ReactNode; id?: string }) {
   return (
     <header className="page-head">
-      <div className="text"><h1>{title}</h1><p className="lead">{lead}</p></div>
+      <div className="text"><h1 id={id}>{title}</h1><p className="lead">{lead}</p></div>
       {children && <div className="actions">{children}</div>}
     </header>
   );
@@ -229,7 +284,6 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           {nav("/skills", "Skills", <IconSpark />, counts.skills)}
           {nav("/tasks", "Tasks", <IconClock />, counts.tasks)}
           {nav("/connections", "Connections", <IconPlug />, counts.connections)}
-          {admin && nav("/admin", "Admin", <IconPeople />, 0)}
           {apps.length > 0 && (
             <div className="apps-nav" role="group" aria-labelledby="apps-nav-label">
               <div className="section-label" id="apps-nav-label">Your apps</div>
@@ -250,18 +304,11 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
             ))}
           </div>
           <div className="me">
-            <span className="avatar" aria-hidden="true">{(user.name || user.email)[0]}</span>
-            <span className="who" title={user.email}>
-              <span className="name">{user.name || user.email}</span>
-              {sandbox && <span className="status" data-testid="sandbox-status">
-                {LIVE.includes(sandbox) && <span className="live-dot" aria-hidden="true" />}{SANDBOX_LABEL[sandbox] ?? `Sandbox ${sandbox}`}
-              </span>}
-            </span>
+            <AccountMenu user={user} admin={admin} sandbox={sandbox} />
             <button type="button" className="btn ghost icon notif-btn" aria-label={unreadNotifications ? `Notifications (${unreadNotifications} unread)` : "Notifications"}
               title="Notifications" onClick={() => setNotifOpen(true)}>
               <IconBell />{unreadNotifications > 0 && <span className="notif-count">{unreadNotifications}</span>}
             </button>
-            <NavLink to="/settings" className={({ isActive }) => `btn ghost icon${isActive ? " on" : ""}`} aria-label="Settings" title="Settings"><IconGear /></NavLink>
           </div>
         </nav>
         <div className="main"><Outlet /></div>
@@ -291,6 +338,11 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       </div>
     </Ctx.Provider>
   );
+}
+
+function AdminRedirect() {
+  const { page } = useParams();
+  return <Navigate to={`/settings/workspace/${page}`} replace />;
 }
 
 /** The installed app opened without a network (the service worker serves the page, the API can't answer). */
@@ -343,13 +395,23 @@ export default function App() {
               <Route path="/skills" element={<SkillsPage />} />
               <Route path="/tasks" element={<TasksPage />} />
               <Route path="/connections" element={<ConnectionsPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/admin" element={<Navigate to="/admin/people" replace />} />
-              <Route path="/admin/people" element={<PeoplePage />} />
-              <Route path="/admin/budgets" element={<BudgetsPage />} />
-              <Route path="/admin/usage" element={<UsagePage />} />
-              <Route path="/admin/sign-in" element={<SigninPage />} />
-              <Route path="/admin/log" element={<AdminLogPage />} />
+              <Route path="/settings" element={<SettingsLayout />}>
+                <Route index element={<SettingsHome />} />
+                <Route path="account" element={<AccountPage />} />
+                <Route path="usage" element={<UsageBudgetPage />} />
+                <Route path="models" element={<ModelsPage />} />
+                <Route path="computer" element={<ComputerPage />} />
+                <Route path="external-apps" element={<ExternalAppsPage />} />
+                <Route path="workspace" element={<Navigate to="/settings/workspace/people" replace />} />
+                <Route path="workspace/people" element={<PeoplePage />} />
+                <Route path="workspace/budgets" element={<BudgetsPage />} />
+                <Route path="workspace/usage" element={<UsagePage />} />
+                <Route path="workspace/sign-in" element={<SigninPage />} />
+                <Route path="workspace/log" element={<AdminLogPage />} />
+              </Route>
+              {/* The admin area moved into Settings; old links and bookmarks still land. */}
+              <Route path="/admin" element={<Navigate to="/settings/workspace/people" replace />} />
+              <Route path="/admin/:page" element={<AdminRedirect />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </>
