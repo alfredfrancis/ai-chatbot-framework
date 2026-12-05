@@ -1133,20 +1133,32 @@ def get_mcp_presets(user: User = Depends(current_user)) -> dict:
     return {"presets": out}
 
 
+class McpPresetIn(BaseModel):
+    token: str = Field("", max_length=4000)  # optional API key, for presets with a token_header
+
+
 @router.post("/mcp/presets/{preset_id}")
 def add_mcp_preset(
-    preset_id: str, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)
+    preset_id: str,
+    body: McpPresetIn | None = None,
+    db: Session = Depends(get_db, scope="function"),
+    user: User = Depends(current_user),
 ) -> dict:
     preset = mcp_presets.get(preset_id)
     if not preset:
         raise HTTPException(404, "Unknown app")
+    token = (body.token if body else "").strip()
+    if token and not preset.token_header:
+        raise HTTPException(400, f"{preset.name} doesn't take an API key; sign in instead")
     data = _config_dict(user.mcp_config)
     servers = data["mcpServers"]
     existing = servers.get(preset.id)
     if existing is not None and existing.get("url") != preset.url:
         raise HTTPException(409, f'A connection named "{preset.id}" already exists. Rename or remove it first.')
     if existing is None:
-        servers[preset.id] = {"url": preset.url}
+        existing = servers[preset.id] = {"url": preset.url}
+    if token:  # adding again with a new key replaces the old one
+        existing["headers"] = {**(existing.get("headers") or {}), **preset.headers(token)}
     _save_config(db, user, data)
     return {"config": db.get(User, user.id).mcp_config}
 

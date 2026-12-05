@@ -403,6 +403,82 @@ async def test_preset_from_file_signs_in(client, user, oauth_mcp_url, tmp_path, 
         config.reload_settings()
 
 
+async def test_parallel_preset_takes_an_optional_key(client, user):
+    by_id = {p["id"]: p for p in (await client.get("/api/mcp/presets")).json()["presets"]}
+    parallel = by_id["parallel"]
+    assert parallel["url"] == "https://mcp.parallel.ai/mcp"
+    assert parallel["token_header"] == "Authorization" and parallel["token_label"]
+    assert "token_prefix" not in parallel  # how the key is sent stays on the server
+    assert by_id["linear"]["token_header"] == ""
+
+    # without a key: just the URL
+    r = await client.post("/api/mcp/presets/parallel", json={})
+    assert r.status_code == 200, r.text
+    assert json.loads(r.json()["config"])["mcpServers"]["parallel"] == {"url": "https://mcp.parallel.ai/mcp"}
+
+    # with a key: sent as a bearer token; adding again with a new key replaces it, an empty key keeps it
+    r = await client.post("/api/mcp/presets/parallel", json={"token": "  k-1  "})
+    assert parse_config(r.json()["config"])["parallel"].headers == {"Authorization": "Bearer k-1"}
+    r = await client.post("/api/mcp/presets/parallel", json={"token": "k-2"})
+    assert parse_config(r.json()["config"])["parallel"].headers == {"Authorization": "Bearer k-2"}
+    r = await client.post("/api/mcp/presets/parallel", json={"token": ""})
+    assert parse_config(r.json()["config"])["parallel"].headers == {"Authorization": "Bearer k-2"}
+    by_id = {p["id"]: p for p in (await client.get("/api/mcp/presets")).json()["presets"]}
+    assert by_id["parallel"]["added"]
+
+    # apps that take no key refuse one; keys are bounded
+    r = await client.post("/api/mcp/presets/linear", json={"token": "x"})
+    assert r.status_code == 400 and "key" in r.json()["detail"]
+    assert (await client.post("/api/mcp/presets/parallel", json={"token": "x" * 5000})).status_code == 422
+
+
+async def test_preset_with_key_from_file_connects_without_sign_in(client, user, oauth_mcp_url, tmp_path, monkeypatch):
+    from acf import config
+    from tests.fakes.oauth_mcp import API_KEY
+
+    extra = tmp_path / "presets.json"
+    notes = {
+        "id": "notes-key",
+        "name": "Notes",
+        "description": "Test notes",
+        "url": f"{oauth_mcp_url}/mcp",
+        "token_header": "Authorization",
+        "token_prefix": "Bearer ",
+        "token_label": "Notes API key",
+    }
+    extra.write_text(json.dumps([notes]))
+    monkeypatch.setenv("ACF_MCP_PRESETS_FILE", str(extra))
+    config.reload_settings()
+    try:
+        by_id = {p["id"]: p for p in (await client.get("/api/mcp/presets")).json()["presets"]}
+        assert by_id["notes-key"]["token_label"] == "Notes API key"
+        assert (await client.post("/api/mcp/presets/notes-key", json={"token": API_KEY})).status_code == 200
+        servers = (await client.get("/api/mcp/servers")).json()["servers"]
+        assert servers[0]["name"] == "notes-key" and servers[0]["state"] == "connected", servers
+    finally:
+        monkeypatch.delenv("ACF_MCP_PRESETS_FILE")
+        config.reload_settings()
+
+
+def test_bad_preset_token_header_is_reported(tmp_path, monkeypatch):
+    from acf import config, mcp_presets
+
+    bad = tmp_path / "p.json"
+    bad.write_text('[{"id": "x", "name": "X", "url": "https://x/mcp", "token_header": "Bad Header:"}]')
+    monkeypatch.setenv("ACF_MCP_PRESETS_FILE", str(bad))
+    config.reload_settings()
+    try:
+        try:
+            mcp_presets.presets()
+        except ValueError as e:
+            assert "token_header" in str(e)
+        else:
+            raise AssertionError("expected ValueError")
+    finally:
+        monkeypatch.delenv("ACF_MCP_PRESETS_FILE")
+        config.reload_settings()
+
+
 def test_bad_presets_file_is_reported(tmp_path, monkeypatch):
     from acf import config, mcp_presets
 
