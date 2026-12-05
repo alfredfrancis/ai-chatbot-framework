@@ -1,0 +1,27 @@
+name: Local model server
+
+# Builds deploy/llm (llama.cpp's llama-server, ~5 min of compiling) only when it or its compose file changes, and
+# once a week in case a pinned dependency (the llama.cpp tag, Debian packages) stops building.
+on:
+  push:
+    branches: [master]
+    paths: [deploy/llm/**, docker-compose.withllm.yml, .github/workflows/llm-server.yml]
+  pull_request:
+    paths: [deploy/llm/**, docker-compose.withllm.yml, .github/workflows/llm-server.yml]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: llm-server-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the local model server (docker-compose.withllm.yml)
+        run: |
+          docker build -t acf-llama-server:ci deploy/llm
+          docker run --rm acf-llama-server:ci --version
