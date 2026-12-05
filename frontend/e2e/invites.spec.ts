@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
-import { nav, shot } from "./helpers";
+import { expectNoAdmin, nav, openAdmin, shot } from "./helpers";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const py = process.env.PYTHON ?? `${root}.venv/bin/python`;
@@ -49,7 +49,7 @@ async function inviteLink(owner: Page, email: string): Promise<string> {
 test("an owner invites someone, copies the link, and they join as a member", async ({ browser }) => {
   const owner = await newPage(browser, { permissions: ["clipboard-read", "clipboard-write"] });
   await signInAsOwner(owner);
-  await nav(owner).getByRole("link", { name: "Admin" }).click();
+  await openAdmin(owner);
   await owner.getByRole("button", { name: "Invite people" }).click();
   const dialog = owner.getByRole("dialog", { name: "Invite someone" });
   await expect(dialog.getByLabel("Email")).toBeFocused();
@@ -86,7 +86,7 @@ test("an owner invites someone, copies the link, and they join as a member", asy
   await guest.getByRole("button", { name: "Create account" }).click();
   await expect(guest.getByRole("heading", { name: /^Good (morning|afternoon|evening), Nadia\.$/ })).toBeVisible();
   expect(new URL(guest.url()).pathname).toBe("/");
-  await expect(nav(guest).getByRole("link", { name: "Admin" })).toHaveCount(0); // a member
+  await expectNoAdmin(guest); // a member
 
   // Used once, it's gone: not pending any more, and the link says so.
   await owner.reload();
@@ -98,7 +98,7 @@ test("an owner invites someone, copies the link, and they join as a member", asy
   await expect(again.getByRole("alert")).toHaveText("This invite has already been used. Sign in with its email address instead.");
   await shot(again, "invite-used");
 
-  await owner.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Admin log" }).click();
+  await owner.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Admin log" }).click();
   const log = owner.getByRole("table");
   await expect(log.getByRole("row").nth(1)).toContainText("Joined with an invite");
   await expect(log.getByRole("row").nth(2)).toContainText("Invited as a member");
@@ -110,7 +110,7 @@ test("a revoked invite's link says it was cancelled", async ({ browser }) => {
   await signInAsOwner(owner);
   const email = address();
   const link = await inviteLink(owner, email);
-  await owner.goto("/admin/people");
+  await owner.goto("/settings/workspace/people");
   await owner.getByRole("button", { name: `Revoke the invite for ${email}` }).click();
   await expect(owner.getByRole("status").first()).toHaveText(`The invite for ${email} is revoked.`);
   await expect(owner.getByRole("row", { name: email, exact: true })).toHaveCount(0);
@@ -125,8 +125,8 @@ test("a revoked invite's link says it was cancelled", async ({ browser }) => {
 test("without email configured, sign-in settings explain why domains need SMTP", async ({ browser }) => {
   const owner = await newPage(browser);
   await signInAsOwner(owner);
-  await owner.goto("/admin/people");
-  await owner.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Sign-in" }).click();
+  await owner.goto("/settings/workspace/people");
+  await owner.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Sign-in" }).click();
   await expect(owner.getByRole("heading", { name: "Sign-in", level: 1 })).toBeVisible();
   await expect(owner.getByTestId("signup-mode")).toContainText("Anyone who can open AI Chatbot Framework can create an account.");
   await expect(owner.getByTestId("invite-emails")).toContainText("Off. Admins copy each invite link");
@@ -185,7 +185,7 @@ test("sign-up limited to the company's domain confirms the email address before 
     const baseURL = `http://127.0.0.1:${appPort}`;
     const owner = await newPage(browser, { baseURL });
     await signInAsOwner(owner);
-    await owner.goto("/admin/sign-in");
+    await owner.goto("/settings/workspace/sign-in");
     await expect(owner.getByTestId("invite-emails")).toContainText("On. Admins can email an invite link");
     await owner.getByLabel("Add an email domain").fill("@Acme.test");
     await owner.getByRole("button", { name: "Add", exact: true }).click();
@@ -255,7 +255,7 @@ for (const [look, options] of [["light", LIGHT], ["phone", PHONE]] as const) {
     const owner = await newPage(browser, options);
     await signInAsOwner(owner);
     const link = await inviteLink(owner, address());
-    await owner.goto("/admin/people");
+    await owner.goto("/settings/workspace/people");
     await expect(owner.getByRole("heading", { name: "Pending invites" })).toBeVisible();
     expect(await noSideways(owner)).toBe(false);
     await owner.getByRole("button", { name: "Invite people" }).click();
@@ -266,7 +266,7 @@ for (const [look, options] of [["light", LIGHT], ["phone", PHONE]] as const) {
     expect(await noSideways(owner)).toBe(false);
     await shot(owner, `invite-ready-${look}`);
     await owner.getByRole("button", { name: "Done" }).click();
-    await owner.goto("/admin/sign-in");
+    await owner.goto("/settings/workspace/sign-in");
     await expect(owner.getByTestId("signup-mode")).toBeVisible();
     expect(await noSideways(owner)).toBe(false);
     await shot(owner, `signin-settings-${look}`);

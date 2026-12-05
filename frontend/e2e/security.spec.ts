@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { nav, shot, signUp } from "./helpers";
+import { nav, openSettings, shot, signUp } from "./helpers";
 
 /** Records Content-Security-Policy violations on the page, so a policy that breaks the app fails here. */
 async function watchCsp(page: Page) {
@@ -26,10 +26,11 @@ test("the app works under its security headers", async ({ page }) => {
   expect(h["referrer-policy"]).toBe("same-origin");
 
   await signUp(page);
-  for (const name of ["Files", "Skills", "Connections", "Tasks", "Settings"]) {
+  for (const name of ["Files", "Skills", "Connections", "Tasks"]) {
     await nav(page).getByRole("link", { name }).click();
     await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
   }
+  await openSettings(page, "Models");
   await nav(page).getByRole("link", { name: "New chat" }).click();
   await page.getByLabel("Message").fill("hello");
   await page.getByLabel("Message").press("Enter");

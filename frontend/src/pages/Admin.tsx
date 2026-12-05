@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Link, NavLink } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api, ApiError, dayName, dollars, ROLES, toDollars, toMicros, type AdminEvent, type AdminUsage, type BudgetRequest, type BudgetSettings, type Invite, type ModelPriceRow, type Page, type Person, type Role, type SigninSettings } from "../api";
 import { Dialog } from "../components/Dialog";
 import { IconDownload, IconPlus } from "../components/icons";
 import { Toggle } from "../components/Toggle";
 import { MoreMenu, type MenuItem } from "../components/Menu";
-import { PageHeader, Topbar, useApp } from "../App";
+import { PageHeader, useApp } from "../App";
 
 const PAGE = 50;
 const MAX_MICROS = 10 ** 13; // the server's limit for a budget or the company's cap ($10,000,000)
@@ -23,19 +23,6 @@ function ago(iso: string) {
   for (const step of steps) if (Math.abs(s) >= step[1]) [unit, size] = step;
   const text = rtf.format(Math.round(s / size), unit);
   return text[0].toUpperCase() + text.slice(1);
-}
-
-function AdminTabs() {
-  const tab = ({ isActive }: { isActive: boolean }) => `btn ghost${isActive ? " on" : ""}`;
-  return (
-    <nav className="seg admin-tabs" aria-label="Admin">
-      <NavLink to="/admin/people" className={tab}>People</NavLink>
-      <NavLink to="/admin/budgets" className={tab}>Budgets</NavLink>
-      <NavLink to="/admin/usage" className={tab}>Usage</NavLink>
-      <NavLink to="/admin/sign-in" className={tab}>Sign-in</NavLink>
-      <NavLink to="/admin/log" className={tab}>Admin log</NavLink>
-    </nav>
-  );
 }
 
 /** Shown to someone who isn't an admin: the API answered 403. */
@@ -65,18 +52,13 @@ function Pager({ page, noun, onPage }: { page: { total: number; offset: number; 
   );
 }
 
+/** An admin page inside Settings' Workspace group (SettingsLayout draws the menu and the top bar). */
 function AdminFrame({ title, lead, actions, children }: { title: string; lead: string; actions?: ReactNode; children: ReactNode }) {
   return (
-    <>
-      <Topbar crumb="Admin" title={title} phoneOnly />
-      <div className="page">
-        <div className="page-inner wide">
-          <PageHeader title={title} lead={lead}>{actions}</PageHeader>
-          <AdminTabs />
-          {children}
-        </div>
-      </div>
-    </>
+    <div className="page-inner wide">
+      <PageHeader title={title} lead={lead}>{actions}</PageHeader>
+      {children}
+    </div>
   );
 }
 
@@ -1009,13 +991,13 @@ export function UsagePage() {
   useEffect(() => { load(""); }, [load]);
 
   const lead = "Monthly spending across people and models, six-month history, and model rates.";
-  if (forbidden) return <AdminFrame title="Usage" lead={lead}><NotAllowed /></AdminFrame>;
+  if (forbidden) return <AdminFrame title="Company usage" lead={lead}><NotAllowed /></AdminFrame>;
   const csvHref = report ? `/api/admin/usage.csv?month=${encodeURIComponent(report.month)}` : "/api/admin/usage.csv";
   const maxTrend = Math.max(1, ...(report?.trend.map((t) => t.cost_micros) ?? [1]));
 
   return (
     <AdminFrame
-      title="Usage"
+      title="Company usage"
       lead={lead}
       actions={report && (
         <div className="row-flex">

@@ -113,9 +113,20 @@ select.input { appearance: none; padding-right: 36px; cursor: pointer;
 .recent { display: block; height: var(--control-md); padding: 0 var(--space-3); line-height: var(--control-md); border-radius: var(--radius-md); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent:hover { background: var(--bg-hover); color: var(--text); text-decoration: none; }
 .recent.active { background: var(--bg-selected); color: var(--text); }
-.me { display: flex; align-items: center; gap: 8px; padding: 12px 4px 0 8px; border-top: 1px solid var(--border); }
+.me { display: flex; align-items: center; gap: 4px; padding: 12px 4px 0 0; border-top: 1px solid var(--border); }
 .me .btn.icon { width: 36px; }
-.me .btn.on { background: var(--bg-selected); color: var(--text); }
+/* The account row opens a menu (Settings, Admin, Sign out) above it; on phones it is a bottom sheet. */
+.account-menu { flex: 1; min-width: 0; }
+.account-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px; border: 0; border-radius: var(--radius-md);
+  background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background 0.12s ease-out; }
+.account-btn:hover, .account-btn.on { background: var(--bg-hover); }
+.account-btn > svg { flex-shrink: 0; color: var(--text-faint); transform: rotate(180deg); }
+.account-menu .menu-pop { top: auto; bottom: calc(100% + 6px); left: 0; right: auto; min-width: 256px; }
+.menu-head { display: flex; flex-direction: column; padding: var(--space-2) var(--space-3) 10px; }
+.menu-head .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-head .meta { font-size: 13px; line-height: 18px; color: var(--text-muted); overflow-wrap: anywhere; }
+.menu-sep { height: 1px; margin: var(--space-1) 0; background: var(--border); }
+.menu-item .keys { margin-left: auto; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--accent-subtle); color: var(--accent-text); display: flex; align-items: center;
   justify-content: center; font-weight: 600; font-size: 14px; flex-shrink: 0; text-transform: uppercase; }
 .me .who { font-size: 14px; color: var(--text-muted); min-width: 0; flex: 1; display: flex; flex-direction: column; }
@@ -543,11 +554,36 @@ body.resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 640px) { .drive-bar > .hint { margin-left: 0; } }
 
 /* ---------- settings ---------- */
-.settings-layout { display: flex; gap: var(--space-8); max-width: calc(var(--content-width) + 212px); margin: 0 auto; align-items: flex-start; }
-.settings-layout > .page-inner { flex: 1; min-width: 0; margin: 0; }
-.section-nav { width: 180px; flex-shrink: 0; position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
-.section-nav a { height: 36px; display: flex; align-items: center; padding: 0 var(--space-3); border-radius: var(--radius-md); color: var(--text-muted); font-size: 15px; }
-.section-nav a:hover { background: var(--bg-hover); color: var(--text); text-decoration: none; }
+/* Settings: a grouped menu (You, Your agent, Workspace) beside the page; under 1100px the menu is a page of its own. */
+.settings-layout { display: flex; gap: var(--space-6); max-width: calc(1160px + 224px); margin: 0 auto; align-items: flex-start; }
+.settings-nav { width: 200px; flex-shrink: 0; position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; }
+.settings-nav-title { padding: 0 var(--space-3); font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.settings-nav [role="group"] { display: flex; flex-direction: column; gap: 2px; }
+.settings-nav .version { padding: var(--space-6) var(--space-3) 0; font-size: 13px; line-height: 18px; color: var(--text-faint); }
+.settings-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.settings-main > .page-inner { width: 100%; margin: 0; }
+.settings-back { display: none; align-items: center; gap: var(--space-1); min-height: var(--control-md); width: fit-content; margin-top: calc(-1 * var(--space-6));
+  color: var(--text-muted); font-size: 15px; }
+.settings-back:hover { color: var(--text); text-decoration: none; }
+.settings-home .profile { display: flex; align-items: center; gap: var(--space-3); }
+.settings-home .profile .avatar { width: 44px; height: 44px; font-size: 18px; }
+.settings-home .profile h1 { font-size: 20px; line-height: 28px; }
+.settings-home .profile .meta { font-size: 14px; color: var(--text-muted); overflow-wrap: anywhere; }
+.settings-home .lrow { min-height: 52px; color: var(--text); }
+.settings-home .chevron { display: flex; color: var(--text-faint); transform: rotate(180deg); }
+.budget-card { gap: var(--space-3); }
+.budget-figures { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; color: var(--text-muted); }
+.budget-figures strong { font-size: 24px; line-height: 32px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.budget-card .meter { height: 8px; }
+.budget-card .meter span { background: var(--accent); }
+.budget-card .meter.high span { background: var(--warning); }
+.lrow .title.mono { font-family: var(--font-mono); font-size: 14px; font-weight: 500; }
+.lrow .side.num { font-variant-numeric: tabular-nums; }
+@media (max-width: 1100px) {
+  .settings-nav { display: none; }
+  .settings-back { display: inline-flex; }
+  .settings-layout { max-width: 1160px; }
+}
 .choices { margin: 0; padding: 0; border: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); min-width: 0; }
 .choices legend { margin-bottom: var(--space-2); padding: 0; }
 .choice { display: flex; align-items: flex-start; gap: var(--space-2); padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border-strong);
@@ -559,10 +595,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .choice .title { font-size: 15px; line-height: 22px; font-weight: 550; }
 .choice .meta { font-size: 14px; line-height: 20px; color: var(--text-muted); overflow-wrap: anywhere; }
 .card h2 { font-size: 20px; line-height: 28px; }
-@media (max-width: 1100px) { .section-nav { display: none; } }
 @media (max-width: 640px) { .choices { grid-template-columns: 1fr; } }
-.section-nav a.on { background: var(--bg-selected); color: var(--text); }
-.settings-layout > .page-inner > section, .settings-layout > .page-inner > form { scroll-margin-top: var(--space-6); }
 .card.split { padding: 0; gap: 0; }
 .card.split > .card-head, .card.split > .card-foot { padding: var(--space-4) var(--space-6); }
 .card.split > .card-body { padding: var(--space-6); }
@@ -738,6 +771,7 @@ ol.oui-steps { gap: var(--space-3); }
   .menu-pop .grip { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--border-strong); align-self: center; margin: 4px 0 10px; }
   .menu-item { height: var(--control-lg); }
   .menu-item.phone-only { display: flex; }
+  .account-menu .menu-pop { inset: auto 0 0 0; }
   .artifacts-toggle, .context-toggle .count { display: none; }
 }
 
@@ -837,11 +871,10 @@ ol.oui-steps { gap: var(--space-3); }
 }
 
 /* ---------- admin: people and the admin log ---------- */
-.admin-tabs { align-self: flex-start; }
 .input.search { max-width: 360px; }
 .table-wrap { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-raised); }
 .table { width: 100%; border-collapse: collapse; }
-.table th { text-align: left; padding: 10px var(--space-4); font-size: 13px; font-weight: 500; color: var(--text-faint); background: var(--bg); border-bottom: 1px solid var(--border); }
+.table th { text-align: left; white-space: nowrap; padding: 10px var(--space-4); font-size: 13px; font-weight: 500; color: var(--text-faint); background: var(--bg); border-bottom: 1px solid var(--border); }
 .table th:first-child { border-top-left-radius: var(--radius-lg); }
 .table th:last-child { border-top-right-radius: var(--radius-lg); }
 .table td { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); vertical-align: middle; }

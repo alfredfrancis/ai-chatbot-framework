@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { lastAssistant, nav, say, shot, signUp } from "./helpers";
+import { expectNoAdmin, lastAssistant, nav, openAdmin, say, shot, signUp } from "./helpers";
 
 /** The main account from start-acf.sh is the server's owner. */
 async function signInAsOwner(page: Page) {
@@ -34,17 +34,18 @@ test("an owner promotes an admin, deactivates and resets members, and the admin 
   const ben = await newPage(browser);
   const benEmail = await signUp(ben, "Ben");
 
-  // A member has no admin area: no menu entry, and the page (and its API) refuse them.
-  await expect(nav(ben).getByRole("link", { name: "Admin" })).toHaveCount(0);
+  // A member has no admin area: no menu entry, and the page (and its API) refuse them. The old /admin
+  // address still lands on the page, now in Settings.
+  await expectNoAdmin(ben);
   const refused = ben.waitForResponse((r) => r.url().includes("/api/admin/users"));
   await ben.goto("/admin");
+  await ben.waitForURL("**/settings/workspace/people");
   expect((await refused).status()).toBe(403);
   await expect(ben.getByRole("heading", { name: "Only admins can open this page" })).toBeVisible();
 
   const owner = await newPage(browser);
   await signInAsOwner(owner);
-  await nav(owner).getByRole("link", { name: "Admin" }).click();
-  await expect(owner.getByRole("heading", { name: "People", level: 1 })).toBeVisible();
+  await openAdmin(owner);
   await expect(owner.getByRole("row", { name: "Olivia" })).toContainText("Owner");
   await shot(owner, "95-admin-people");
 
@@ -54,8 +55,7 @@ test("an owner promotes an admin, deactivates and resets members, and the admin 
   await expect(owner.getByRole("status")).toHaveText("Ben is now an admin.");
   await expect(row).toContainText("Admin");
   await ben.goto("/");
-  await nav(ben).getByRole("link", { name: "Admin" }).click();
-  await expect(ben.getByRole("heading", { name: "People", level: 1 })).toBeVisible();
+  await openAdmin(ben);
   await find(ben, mayaEmail, "Maya");
   await ben.getByRole("button", { name: "Actions for Maya" }).click();
   await expect(ben.getByRole("menuitem", { name: "Deactivate" })).toBeVisible();
@@ -98,7 +98,7 @@ test("an owner promotes an admin, deactivates and resets members, and the admin 
   await expect(maya.getByRole("heading", { name: /^Good (morning|afternoon|evening), Maya\.$/ })).toBeVisible();
 
   // Every change is in the admin log, newest first.
-  await owner.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Admin log" }).click();
+  await owner.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Admin log" }).click();
   await expect(owner.getByRole("heading", { name: "Admin log", level: 1 })).toBeVisible();
   const log = owner.getByRole("table");
   await expect(log.getByRole("row").nth(1)).toContainText("Reset the password");
@@ -114,7 +114,7 @@ test.describe("light mode and phones", () => {
   test("the People page and the admin log in light mode", async ({ browser }) => {
     const page = await newPage(browser, { colorScheme: "light", viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
     await signInAsOwner(page);
-    await page.goto("/admin/people");
+    await page.goto("/settings/workspace/people");
     await expect(page.getByRole("row", { name: "Olivia" })).toBeVisible();
     await shot(page, "97-admin-people-light");
   });
@@ -122,7 +122,7 @@ test.describe("light mode and phones", () => {
   test("the People page on a phone", async ({ browser }) => {
     const page = await newPage(browser, { colorScheme: "light", viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
     await signInAsOwner(page);
-    await page.goto("/admin/people");
+    await page.goto("/settings/workspace/people");
     await expect(page.getByRole("row", { name: "Olivia" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
     await shot(page, "98-admin-people-phone");
@@ -131,7 +131,7 @@ test.describe("light mode and phones", () => {
     await expect(page.getByRole("menu")).toBeVisible();
     await shot(page, "98b-admin-actions-phone");
     await page.keyboard.press("Escape");
-    await page.goto("/admin/log");
+    await page.goto("/settings/workspace/log");
     await expect(page.getByRole("heading", { name: "Admin log", level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
   });
@@ -139,7 +139,7 @@ test.describe("light mode and phones", () => {
   test("dark mode on a phone", async ({ browser }) => {
     const page = await newPage(browser, { colorScheme: "dark", viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
     await signInAsOwner(page);
-    await page.goto("/admin/log");
+    await page.goto("/settings/workspace/log");
     await expect(page.getByRole("heading", { name: "Admin log", level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
     await shot(page, "98c-admin-log-phone-dark");

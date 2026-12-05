@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { nav, shot } from "./helpers";
+import { expectNoAdmin, nav, openAdmin, shot } from "./helpers";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const py = process.env.PYTHON ?? `${root}.venv/bin/python`;
@@ -37,7 +37,7 @@ test("owner configures OIDC SSO, a colleague signs in with SSO, and SSO-only kee
   const owner = await (await browser.newContext()).newPage();
   await signInAsOwner(owner);
   try {
-    await owner.goto("/admin/sign-in");
+    await owner.goto("/settings/workspace/sign-in");
     await owner.getByLabel(/Provider name/).fill("Acme SSO");
     await owner.getByLabel("Issuer URL").fill(issuer);
     await owner.getByLabel("Client ID").fill("acf-client");
@@ -56,7 +56,7 @@ test("owner configures OIDC SSO, a colleague signs in with SSO, and SSO-only kee
     await colleague.getByLabel("Name").fill("Alice");
     await colleague.getByRole("button", { name: "Continue to AI Chatbot Framework" }).click();
     await expect(colleague.getByRole("heading", { name: /^Good (morning|afternoon|evening), Alice\.$/ })).toBeVisible();
-    await expect(nav(colleague).getByRole("link", { name: "Admin" })).toHaveCount(0);
+    await expectNoAdmin(colleague);
 
     // Enable SSO-only mode: sign-up and member password sign-in hide, owners keep password sign-in.
     await owner.getByRole("switch", { name: "Require SSO for everyone" }).click();
@@ -74,7 +74,7 @@ test("owner configures OIDC SSO, a colleague signs in with SSO, and SSO-only kee
     await phone.getByRole("button", { name: "Sign in" }).click();
     await expect(phone.getByRole("heading", { name: /^Good (morning|afternoon|evening), Olivia\.$/ })).toBeVisible();
 
-    await owner.goto("/admin/log");
+    await owner.goto("/settings/workspace/log");
     await expect(owner.getByRole("row").filter({ hasText: "Joined with SSO" })).toBeVisible();
     await expect(owner.getByRole("row").filter({ hasText: /Configured SSO/ }).first()).toBeVisible();
   } finally {

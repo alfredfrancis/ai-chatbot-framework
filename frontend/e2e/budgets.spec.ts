@@ -27,7 +27,7 @@ test("a member is stopped at their budget, warned near it, and carries on once a
   const owner = await (await browser.newContext()).newPage();
   await signInAsOwner(owner);
   try {
-    await owner.goto("/admin/budgets");
+    await owner.goto("/settings/workspace/budgets");
     await expect(owner.getByRole("heading", { name: "Budgets", level: 1 })).toBeVisible();
     await owner.getByLabel("Monthly budget per person").fill("0.01");
     await owner.getByRole("button", { name: "Save budgets" }).click();
@@ -66,7 +66,7 @@ test("a member is stopped at their budget, warned near it, and carries on once a
     const people = await (await owner.request.get(`/api/admin/users?q=${encodeURIComponent(email)}`)).json();
     const spent: number = people.users[0].spent_micros;
     const raised = Math.ceil(spent / 0.9);
-    await owner.goto("/admin/people");
+    await owner.goto("/settings/workspace/people");
     await owner.getByLabel("Search people").fill(email);
     await expect(owner.getByTestId("people-count")).toHaveText("1 person");
     const row = owner.getByRole("row", { name: "Noor" });
@@ -87,8 +87,10 @@ test("a member is stopped at their budget, warned near it, and carries on once a
     await expect(lastAssistant(member)).toContainText("Echo: back again");
 
     // Settings shows the month's budget, and that own keys are off.
-    await member.goto("/settings");
+    await member.goto("/settings/usage");
     await expect(member.getByTestId("your-budget")).toContainText(/\$0\.0\d+ of \$0\.0\d+ spent this month · Resets on \w+ 1/);
+    await expect(member.getByTestId("your-budget").getByRole("progressbar", { name: "Budget used" })).toBeVisible();
+    await member.goto("/settings/models");
     await expect(member.getByTestId("own-keys-off")).toBeVisible();
 
     // Back in chat, the member is blocked again and asks for more budget; the owner approves via notifications.
@@ -114,13 +116,13 @@ test("a member is stopped at their budget, warned near it, and carries on once a
     await expect(lastAssistant(member)).toContainText("Echo: approved now");
 
     // The admin log has both changes.
-    await owner.goto("/admin/log");
+    await owner.goto("/settings/workspace/log");
     await expect(owner.getByRole("row").filter({ hasText: "Set budgets: $0.01 per person" })).toBeVisible();
     await expect(owner.getByRole("row").filter({ hasText: /Set the monthly budget to \$0\.0\d+/ })).toBeVisible();
 
     // A non-owner admin sees the Budgets page read-only.
     await owner.request.put(`/api/admin/users/${people.users[0].id}/role`, { data: { role: "admin" } });
-    await member.goto("/admin/budgets");
+    await member.goto("/settings/workspace/budgets");
     await expect(member.getByText("Only an owner can change the company's budget policy.")).toBeVisible();
     await expect(member.getByRole("button", { name: "Save budgets" })).toHaveCount(0);
   } finally {

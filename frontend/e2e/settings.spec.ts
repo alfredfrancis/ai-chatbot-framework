@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { lastAssistant, nav, PORTS, say, shot, signUp } from "./helpers";
+import { lastAssistant, nav, openSettings, PORTS, say, shot, signUp } from "./helpers";
 
 test("switch to an OpenAI-compatible model server", async ({ page }) => {
   await signUp(page);
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page, "Computer");
   await expect(page.getByText("Local folder (development mode)").or(page.getByText("Private container"))).toBeVisible();
+  await openSettings(page, "Models");
   // A key and address for OpenAI-compatible servers…
   const openai = page.getByRole("region", { name: "OpenAI" });
   await expect(openai).toContainText("No API key");
@@ -24,7 +25,7 @@ test("switch to an OpenAI-compatible model server", async ({ page }) => {
   await openai.getByRole("button", { name: "Add model" }).click();
   await expect(openai.getByRole("switch", { name: "Use llama3" })).toBeChecked();
   await page.getByLabel("Default model", { exact: true }).selectOption({ label: "llama3" });
-  await expect(page.getByRole("region", { name: "Models" }).getByRole("status")).toHaveText("Saved");
+  await expect(page.getByRole("region", { name: "New chats" }).getByRole("status")).toHaveText("Saved");
   await shot(page, "12-settings");
 
   await nav(page).getByRole("link", { name: "New chat" }).click();
@@ -35,7 +36,7 @@ test("switch to an OpenAI-compatible model server", async ({ page }) => {
 
 test("configure and chat with Kado Managed Free", async ({ page }) => {
   await signUp(page);
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page, "Models");
   const kado = page.getByRole("region", { name: "Kado" });
   await expect(kado).toContainText("No API key");
   await expect(kado.getByRole("switch", { name: "Use Kado", exact: true })).not.toBeChecked();
@@ -51,7 +52,7 @@ test("configure and chat with Kado Managed Free", async ({ page }) => {
   await expect(kado.getByRole("switch", { name: "Use Kado", exact: true })).toBeChecked();
 
   await page.getByLabel("Default model", { exact: true }).selectOption("kado:kado");
-  await expect(page.getByRole("region", { name: "Models" }).getByRole("status")).toHaveText("Saved");
+  await expect(page.getByRole("region", { name: "New chats" }).getByRole("status")).toHaveText("Saved");
   await shot(page, "12c-settings-kado");
 
   await nav(page).getByRole("link", { name: "New chat" }).click();
@@ -62,7 +63,7 @@ test("configure and chat with Kado Managed Free", async ({ page }) => {
 
 test("only providers the server offers can be chosen", async ({ page }) => {
   await signUp(page);
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page, "Models");
   await expect(page.getByRole("region", { name: "Anthropic" })).toBeVisible();
   const more = page.getByLabel("Add a provider");
   expect(await more.locator("option").allTextContents()).not.toContain("bedrock_converse");
@@ -73,7 +74,7 @@ test("only providers the server offers can be chosen", async ({ page }) => {
 
 test("the server's key is only offered for the server's own model", async ({ page }) => {
   await signUp(page);
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page, "Models");
   const region = page.getByRole("region", { name: "Anthropic" });
   await expect(region).toContainText("Uses the server's key");
   await region.getByRole("button", { name: "Use my own key" }).click();
@@ -96,7 +97,7 @@ test("the server's key is only offered for the server's own model", async ({ pag
 
 test("model errors are shown to the user", async ({ page }) => {
   await signUp(page);
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page, "Models");
   const openai = page.getByRole("region", { name: "OpenAI" });
   await openai.getByRole("button", { name: "Add key" }).click();
   await openai.getByLabel("OpenAI server address").fill("http://127.0.0.1:1/v1");
@@ -128,7 +129,7 @@ test.describe("phone and light mode", () => {
 
 test("settings show which version is running", async ({ page }) => {
   await signUp(page);
-  await nav(page).getByRole("link", { name: "Settings" }).click();
+  await openSettings(page);
   const version = page.getByTestId("app-version");
   await expect(version).toHaveText(/^AI Chatbot Framework \d+\.\d+\.\d+/);
   await version.scrollIntoViewIfNeeded();

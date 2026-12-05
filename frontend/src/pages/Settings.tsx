@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, dayName, dollars, effortName, type ModelEntry, type MyUsage, type ProviderEntry, type Settings } from "../api";
+import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext } from "react-router-dom";
+import { api, atLeast, dayName, dollars, effortName, type ModelEntry, type MyUsage, type ProviderEntry, type Settings } from "../api";
 import { Toggle } from "../components/Toggle";
+import { IconBack } from "../components/icons";
 import { PageHeader, Topbar, useApp } from "../App";
 import { AskBudgetDialog } from "../components/BudgetNote";
 
@@ -32,11 +34,7 @@ function ExternalApps() {
   };
   const copy = async () => { await navigator.clipboard?.writeText(value).catch(() => {}); setCopied(true); };
   return (
-    <section className="stack" aria-labelledby="external-apps">
-      <div>
-        <h2 id="external-apps">External apps</h2>
-        <p className="lead">Use your agent from other apps, such as code editors, that speak the Agent Client Protocol (ACP). Off until you create a token.</p>
-      </div>
+    <section className="stack" aria-label="Access token">
       <div className="card">
         <div className="field">
           <label htmlFor="acp-url">ACP address</label>
@@ -135,10 +133,6 @@ function Password() {
   );
 }
 
-const SECTIONS = [
-  { id: "model-settings", label: "Models" }, { id: "providers", label: "Providers" },
-  { id: "external-apps", label: "External apps" }, { id: "sandbox", label: "Computer" }, { id: "account", label: "Account" },
-];
 const tokens = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(2)}M` : `${Math.round(n / 1000)}K`);
 const trim = (u: string) => u.trim().replace(/\/+$/, "");
 type Update = (r: Settings) => void;
@@ -177,10 +171,10 @@ function Defaults({ s, onSaved }: { s: Settings; onSaved: Update }) {
   };
   const serverDefault = s.models.find((m) => m.key === s.defaults.model)?.name ?? s.defaults.model;
   return (
-    <section className="stack" id="model-settings" aria-labelledby="models-title">
+    <section className="stack" aria-labelledby="models-title">
       <div>
         <div className="row-flex between">
-          <h2 id="models-title">Models</h2>
+          <h2 id="models-title">New chats</h2>
           <span className="hint" role="status">{msg}</span>
         </div>
         <p className="lead">New chats start on these. You can switch model and effort in any chat, next to the message box.</p>
@@ -363,7 +357,7 @@ function Providers({ s, onSaved }: { s: Settings; onSaved: Update }) {
     .map((x) => ({ id: x, name: x, base_url: "", has_api_key: false, server: false }))];
   const more = s.allowed_providers.filter((x) => x !== "*" && !listed.some((p) => p.id === x));
   return (
-    <section className="stack" id="providers" aria-labelledby="providers-title">
+    <section className="stack" aria-labelledby="providers-title">
       <div>
         <h2 id="providers-title">Providers</h2>
         <p className="lead">Switch on the models you want to pick from in chats. A provider's models answer once it has an API key.</p>
@@ -381,127 +375,225 @@ function Providers({ s, onSaved }: { s: Settings; onSaved: Update }) {
   );
 }
 
-export default function SettingsPage() {
-  const { user, signOut, budget } = useApp();
-  const [s, setS] = useState<Settings | null>(null);
-  const [current, setCurrent] = useState(SECTIONS[0].id);
-  const page = useRef<HTMLDivElement>(null);
-  const [sandbox, setSandbox] = useState<SandboxStatus | null>(null);
+/** Settings' pages, grouped by who they are for. The Workspace group is for admins and owners. */
+type SettingsItem = { to: string; label: string };
+const GROUPS: { id: string; label: string; admin?: boolean; items: SettingsItem[] }[] = [
+  { id: "you", label: "You", items: [{ to: "account", label: "Account" }, { to: "usage", label: "Usage and budget" }] },
+  { id: "agent", label: "Your agent", items: [{ to: "models", label: "Models" }, { to: "computer", label: "Computer" }, { to: "external-apps", label: "External apps" }] },
+  {
+    id: "workspace", label: "Workspace", admin: true, items: [
+      { to: "workspace/people", label: "People" }, { to: "workspace/budgets", label: "Budgets" }, { to: "workspace/usage", label: "Company usage" },
+      { to: "workspace/sign-in", label: "Sign-in" }, { to: "workspace/log", label: "Admin log" },
+    ],
+  },
+];
+/** Wide enough for the settings menu beside the page; narrower screens get the menu as a page of its own. */
+const WIDE = "(min-width: 1101px)";
+
+function useGroups() {
+  const { user } = useApp();
+  const admin = atLeast(user.role, "admin");
+  return GROUPS.filter((g) => !g.admin || admin);
+}
+
+/** Every Settings page: the grouped menu on the left, the page on the right. */
+export function SettingsLayout() {
+  const groups = useGroups();
+  const { pathname } = useLocation();
   const [version, setVersion] = useState("");
-  const [myUsage, setMyUsage] = useState<MyUsage | null>(null);
-  const [askingBudget, setAskingBudget] = useState(false);
-  const [budgetNotice, setBudgetNotice] = useState("");
+  useEffect(() => { api.get<{ version: string }>("/health").then((h) => setVersion(h.version)).catch(() => {}); }, []);
+  const here = GROUPS.flatMap((g) => g.items).find((i) => pathname === `/settings/${i.to}`);
+  return (
+    <>
+      <Topbar crumb="Settings" crumbTo="/settings" title={here?.label ?? "Settings"} phoneOnly />
+      <div className="page" key={pathname}>
+        <div className="settings-layout">
+          <nav className="settings-nav" aria-label="Settings">
+            <div className="settings-nav-title">Settings</div>
+            {groups.map((g) => (
+              <div key={g.id} role="group" aria-labelledby={`settings-${g.id}`}>
+                <div className="section-label" id={`settings-${g.id}`}>{g.label}</div>
+                {g.items.map((i) => (
+                  <NavLink key={i.to} to={`/settings/${i.to}`} className={({ isActive }) => `nav${isActive ? " active" : ""}`}>{i.label}</NavLink>
+                ))}
+              </div>
+            ))}
+            {version && <p className="hint version" data-testid="app-version">AI Chatbot Framework {version}</p>}
+          </nav>
+          <div className="settings-main">
+            {here && <Link className="settings-back" to="/settings"><IconBack />All settings</Link>}
+            <Outlet context={version} />
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
 
-  useEffect(() => {
-    api.get<Settings>("/settings").then(setS);
-    api.get<SandboxStatus>("/sandbox").then(setSandbox).catch(() => {});
-    api.get<{ version: string }>("/health").then((h) => setVersion(h.version)).catch(() => {});
-    api.get<MyUsage>("/usage/me").then(setMyUsage).catch(() => {});
-  }, []);
+/** /settings: on wide screens, Account; on phones and tablets, the menu as a list. */
+export function SettingsHome() {
+  const { user } = useApp();
+  const groups = useGroups();
+  const version = useOutletContext<string>();
+  const [wide] = useState(() => window.matchMedia(WIDE).matches);
+  if (wide) return <Navigate to="/settings/account" replace />;
+  return (
+    <div className="page-inner settings-home">
+      <div className="profile">
+        <span className="avatar" aria-hidden="true">{(user.name || user.email)[0]}</span>
+        <div>
+          <h1>Settings</h1>
+          <div className="meta">{user.name ? `${user.name} · ${user.email}` : user.email}</div>
+        </div>
+      </div>
+      {groups.map((g) => (
+        <section key={g.id} className="stack" aria-labelledby={`home-${g.id}`}>
+          <h2 className="subhead" id={`home-${g.id}`}>{g.label}</h2>
+          <div className="list">
+            {g.items.map((i) => (
+              <Link key={i.to} className="lrow" to={`/settings/${i.to}`}>
+                <div className="grow"><div className="title">{i.label}</div></div>
+                <span className="chevron" aria-hidden="true"><IconBack /></span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      ))}
+      {version && <p className="hint">AI Chatbot Framework {version}</p>}
+    </div>
+  );
+}
 
-  // The section menu follows the scroll: the last section whose top has passed the top of the page.
-  const onScroll = () => {
-    const top = page.current?.getBoundingClientRect().top ?? 0;
-    const el = page.current;
-    const atEnd = !!el && el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
-    let at = SECTIONS[0].id;
-    for (const { id } of SECTIONS) {
-      const box = document.getElementById(id)?.getBoundingClientRect();
-      if (box && box.top - top <= 96) at = id;
-    }
-    setCurrent(atEnd ? SECTIONS[SECTIONS.length - 1].id : at);
-  };
+/** Who you are here, and how you sign in and out. */
+export function AccountPage() {
+  const { user, signOut } = useApp();
+  return (
+    <section className="page-inner" aria-labelledby="account-title">
+      <PageHeader id="account-title" title="Account" lead="Who you are here, and how you sign in." />
+      <div className="list">
+        <div className="lrow">
+          <span className="avatar" aria-hidden="true">{(user.name || user.email)[0]}</span>
+          <div className="grow">
+            <div className="title">{user.name || user.email}</div>
+            <div className="meta">{user.email}</div>
+          </div>
+          <span className="badge plain">{user.role[0].toUpperCase() + user.role.slice(1)}</span>
+        </div>
+      </div>
+      <h2 className="subhead">Signing in</h2>
+      <div className="list">
+        <Password />
+        <div className="lrow">
+          <div className="grow">
+            <div className="title">Sign out</div>
+            <div className="meta">Sign out on this device. Your chats and files stay.</div>
+          </div>
+          <div className="side"><button type="button" className="btn sm" onClick={signOut}>Sign out</button></div>
+        </div>
+      </div>
+    </section>
+  );
+}
 
-  if (!s) return <div className="page" />;
+/** This month: the budget an admin set, and what each model cost. */
+export function UsageBudgetPage() {
+  const { budget } = useApp();
+  const [mine, setMine] = useState<MyUsage | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [notice, setNotice] = useState("");
+  useEffect(() => { api.get<MyUsage>("/usage/me").then(setMine).catch(() => {}); }, []);
+  const limited = budget && budget.state !== "off" && budget.allowance_micros != null && budget.resets_on;
+  return (
+    <div className="page-inner">
+      <PageHeader title="Usage and budget" lead="What your agent has cost this month, and how much you can still spend." />
+      {limited && (
+        <section className="card budget-card" data-testid="your-budget" aria-labelledby="budget-title">
+          <h2 id="budget-title" className="subhead">Your budget</h2>
+          <div className="budget-figures">
+            <strong>{dollars(budget.spent_micros)}</strong>{" "}
+            <span>of {dollars(budget.allowance_micros!)} spent this month · Resets on {dayName(budget.resets_on!)}</span>
+          </div>
+          <div className={`meter${budget.state === "ok" ? "" : " high"}`} role="progressbar" aria-label="Budget used" aria-valuemin={0} aria-valuemax={100}
+            aria-valuenow={Math.min(100, Math.round(budget.percent))}>
+            <span style={{ width: `${Math.min(100, budget.percent)}%` }} />
+          </div>
+          <div className="row-flex between wrap">
+            <span className="hint" role="status">{notice}</span>
+            {!budget.company_capped && <button type="button" className="btn sm" onClick={() => setAsking(true)}>Ask for more</button>}
+          </div>
+        </section>
+      )}
+      {asking && <AskBudgetDialog onClose={() => setAsking(false)} onDone={setNotice} />}
+      {mine && (
+        <section className="stack" data-testid="your-spend" aria-labelledby="spend-title">
+          <div>
+            <h2 id="spend-title">This month</h2>
+            <p className="lead">{dollars(mine.total_micros)} across {mine.calls} {mine.calls === 1 ? "model call" : "model calls"}</p>
+          </div>
+          {mine.models.length > 0 && (
+            <div className="list">
+              {mine.models.map((m) => (
+                <div className="lrow" key={m.model}>
+                  <div className="grow"><div className="title mono">{m.model}</div><div className="meta">{m.calls} {m.calls === 1 ? "call" : "calls"}</div></div>
+                  <span className="side num">{dollars(m.cost_micros)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
 
-  const resetSandbox = async () => {
+/** The model and effort new chats start on, and the providers' keys and models. */
+export function ModelsPage() {
+  const [s, setS] = useState<Settings | null>(null);
+  useEffect(() => { api.get<Settings>("/settings").then(setS).catch(() => {}); }, []);
+  return (
+    <div className="page-inner">
+      <PageHeader title="Models" lead="Choose the models your agent thinks with." />
+      {s && <Defaults s={s} onSaved={setS} />}
+      {s && <Providers s={s} onSaved={setS} />}
+    </div>
+  );
+}
+
+/** The private computer the agent runs commands on. */
+export function ComputerPage() {
+  const [sandbox, setSandbox] = useState<SandboxStatus | null>(null);
+  useEffect(() => { api.get<SandboxStatus>("/sandbox").then(setSandbox).catch(() => {}); }, []);
+  const reset = async () => {
     if (!confirm("Restart your agent's computer? Running programs stop. Your files are kept.")) return;
     await api.post("/sandbox/reset");
     setSandbox(await api.get<SandboxStatus>("/sandbox"));
   };
-
+  const state = (x: string) => (x === "running" ? "Running" : x === "missing" ? "Starts on first use" : x === "exited" ? "Asleep while unused, wakes on the next command" : x);
   return (
-    <>
-    <Topbar title="Settings" phoneOnly />
-    <div className="page" ref={page} onScroll={onScroll}>
-      <div className="settings-layout">
-        <nav className="section-nav" aria-label="Settings sections">
-          {SECTIONS.map((x) => (
-            <a key={x.id} href={`#${x.id}`} className={current === x.id ? "on" : undefined} aria-current={current === x.id ? "true" : undefined}
-              onClick={() => setCurrent(x.id)}>{x.label}</a>
-          ))}
-        </nav>
-      <div className="page-inner">
-        <PageHeader title="Settings" lead="Choose the models your agent thinks with, and manage your account." />
-        <Defaults s={s} onSaved={setS} />
-        <Providers s={s} onSaved={setS} />
-
-        <ExternalApps />
-
-        <section className="stack" id="sandbox" aria-labelledby="sandbox-title">
-          <h2 id="sandbox-title">Your agent's computer</h2>
-          <div className="list">
-            <div className="lrow">
-              {(sandbox?.state === "running" || sandbox?.state === "ready") && <span className="live-dot" aria-hidden="true" />}
-              <div className="grow">
-                <div className="title">{sandbox?.isolated ? "Private container" : "Local folder (development mode)"}</div>
-                <div className="meta">
-                  {sandbox ? (sandbox.isolated ? `${sandbox.state === "running" ? "Running" : sandbox.state === "missing" ? "Starts on first use" : sandbox.state === "exited" ? "Asleep while unused, wakes on the next command" : sandbox.state} · ${sandbox.image}` : "Commands run directly on the server. Not isolated.") : "Checking…"}
-                </div>
-              </div>
-              {sandbox?.isolated && <button className="btn sm" onClick={resetSandbox}>Restart</button>}
+    <div className="page-inner">
+      <PageHeader title="Computer" lead="Your agent runs commands and keeps your files on its own private computer." />
+      <div className="list">
+        <div className="lrow">
+          {(sandbox?.state === "running" || sandbox?.state === "ready") && <span className="live-dot" aria-hidden="true" />}
+          <div className="grow">
+            <div className="title">{sandbox?.isolated ? "Private container" : "Local folder (development mode)"}</div>
+            <div className="meta">
+              {sandbox ? (sandbox.isolated ? `${state(sandbox.state)} · ${sandbox.image}` : "Commands run directly on the server. Not isolated.") : "Checking…"}
             </div>
           </div>
-        </section>
-
-        <section className="stack" id="account" aria-labelledby="account-title">
-          <h2 id="account-title">Account</h2>
-          <div className="list">
-            <div className="lrow">
-              <span className="avatar" aria-hidden="true">{(user.name || user.email)[0]}</span>
-              <div className="grow">
-                <div className="title">{user.name || user.email}</div>
-                <div className="meta">{user.email}</div>
-              </div>
-              <button className="btn" onClick={signOut}>Sign out</button>
-            </div>
-            {budget && budget.state !== "off" && budget.allowance_micros != null && budget.resets_on && (
-              <div className="lrow" data-testid="your-budget">
-                <div className="grow">
-                  <div className="title">Your budget</div>
-                  <div className="meta">
-                    {dollars(budget.spent_micros)} of {dollars(budget.allowance_micros)} spent this month · Resets on {dayName(budget.resets_on)}
-                  </div>
-                  {budgetNotice && <div className="meta" role="status">{budgetNotice}</div>}
-                </div>
-                {!budget.company_capped && (
-                  <button type="button" className="btn sm" onClick={() => setAskingBudget(true)}>Ask for more</button>
-                )}
-              </div>
-            )}
-            {askingBudget && <AskBudgetDialog onClose={() => setAskingBudget(false)} onDone={setBudgetNotice} />}
-            {myUsage && (
-              <div className="lrow" data-testid="your-spend">
-                <div className="grow">
-                  <div className="title">Your spend this month</div>
-                  <div className="meta">
-                    {dollars(myUsage.total_micros)} across {myUsage.calls} {myUsage.calls === 1 ? "model call" : "model calls"}
-                  </div>
-                  {myUsage.models.length > 0 && (
-                    <div className="meta" style={{ marginTop: 4 }}>
-                      {myUsage.models.map((m) => `${m.model}: ${dollars(m.cost_micros)} (${m.calls})`).join(" · ")}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-            <Password />
-          </div>
-          {version && <p className="hint" data-testid="app-version">AI Chatbot Framework {version}</p>}
-        </section>
-      </div>
+          {sandbox?.isolated && <div className="side"><button type="button" className="btn sm" onClick={reset}>Restart</button></div>}
+        </div>
       </div>
     </div>
-    </>
+  );
+}
+
+export function ExternalAppsPage() {
+  return (
+    <div className="page-inner">
+      <PageHeader title="External apps"
+        lead="Use your agent from other apps, such as code editors, that speak the Agent Client Protocol (ACP). Off until you create a token." />
+      <ExternalApps />
+    </div>
   );
 }

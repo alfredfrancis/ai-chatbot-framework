@@ -26,7 +26,7 @@ test("usage breakdown in Settings and admin usage view with price editing", asyn
 
   // A member chats using a custom unpriced model so it appears in their Settings spend and Admin Usage.
   await signUp(member, email, "Tariq", "member password");
-  await member.goto("/settings");
+  await member.goto("/settings/models");
   await member.getByPlaceholder("Another model id").first().fill("claude-unpriced-e2e");
   await member.getByRole("button", { name: "Add model" }).first().click();
   await expect(member.getByLabel("Default model")).toContainText("claude-unpriced-e2e");
@@ -37,17 +37,17 @@ test("usage breakdown in Settings and admin usage view with price editing", asyn
   await expect(lastAssistant(member)).toContainText("Echo: hello usage");
 
   // Settings shows the user's own monthly spend breakdown.
-  await member.goto("/settings");
+  await member.goto("/settings/usage");
   await expect(member.getByTestId("your-spend")).toContainText(/\$\d+\.\d+ across \d+ model calls?/);
   await expect(member.getByTestId("your-spend")).toContainText("anthropic:claude-unpriced-e2e");
 
   // Members cannot open Admin -> Usage.
-  await member.goto("/admin/usage");
+  await member.goto("/settings/workspace/usage");
   await expect(member.getByTestId("admin-forbidden")).toBeVisible();
 
   // Owner views Usage breakdown, six-month trend, unpriced alert, and edits the unpriced model's rates.
   await signInAsOwner(owner);
-  await owner.goto("/admin/usage");
+  await owner.goto("/settings/workspace/usage");
   await expect(owner.getByTestId("unpriced-banner")).toContainText("anthropic:claude-unpriced-e2e");
   await expect(owner.getByTestId("usage-trend")).toBeVisible();
   await expect(owner.getByRole("table", { name: "Usage by person" }).getByRole("row", { name: "Tariq" })).toBeVisible();
