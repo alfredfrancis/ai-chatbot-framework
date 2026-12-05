@@ -1,5 +1,5 @@
 import { useMemo, type MouseEvent } from "react";
-import Markdown, { type Components } from "react-markdown";
+import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { rawUrl } from "../api";
 
@@ -27,17 +27,20 @@ export function resolveIn(base: string, href: string): string | null {
 
 const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
+/** react-markdown drops `file:` URLs; keep the ones into Files so the components below can map them. */
+export const keepFileUrls = (url: string) => (url.startsWith("file:///workspace/") ? url : defaultUrlTransform(url));
+
 /**
- * A markdown file from Files, rendered. Images load from Files; a link to another markdown file calls `onOpen`;
- * other files and web pages open in a new tab. Raw HTML in the file is left out, never run.
+ * Links and images for markdown about Files, relative to the file at `base` ("" = the workspace root).
+ * Images load from Files; a link to a markdown file calls `onOpen`; other files and web pages open in a new tab.
  */
-export function MarkdownDoc({ source, path, onOpen }: { source: string; path: string; onOpen?: (path: string) => void }) {
-  const components = useMemo<Components>(() => ({
+export function useFileComponents(base: string, onOpen?: (path: string) => void): Components {
+  return useMemo<Components>(() => ({
     a: ({ node: _node, href, children, ...rest }) => {
       const to = href ?? "";
       if (!to || to.startsWith("#")) return <a {...rest} href={to || undefined}>{children}</a>;
       if (SCHEME.test(to) && !to.startsWith("file:")) return <a {...rest} href={to} target="_blank" rel="noreferrer">{children}</a>;
-      const target = resolveIn(path, to);
+      const target = resolveIn(base, to);
       if (!target) return <span>{children}</span>;
       if (onOpen && MARKDOWN.test(target)) {
         return <a {...rest} href={`?doc=${encodeURIComponent(target)}`} onClick={(e) => { if (plainClick(e)) { e.preventDefault(); onOpen(target); } }}>{children}</a>;
@@ -46,10 +49,15 @@ export function MarkdownDoc({ source, path, onOpen }: { source: string; path: st
     },
     img: ({ node: _node, src, alt, ...rest }) => {
       const s = typeof src === "string" ? src : "";
-      const target = s && !(SCHEME.test(s) && !s.startsWith("file:")) ? resolveIn(path, s) : null;
+      const target = s && !(SCHEME.test(s) && !s.startsWith("file:")) ? resolveIn(base, s) : null;
       // Web images are left as written; the page's content policy only loads images from Files.
       return <img {...rest} src={target ? rawUrl(target) : s || undefined} alt={alt ?? ""} />;
     },
-  }), [path, onOpen]);
-  return <div className="answer doc-body"><Markdown remarkPlugins={[remarkGfm]} components={components} skipHtml>{source}</Markdown></div>;
+  }), [base, onOpen]);
+}
+
+/** A markdown file from Files, rendered with links and images into Files. Raw HTML in the file is left out, never run. */
+export function MarkdownDoc({ source, path, onOpen }: { source: string; path: string; onOpen?: (path: string) => void }) {
+  const components = useFileComponents(path, onOpen);
+  return <div className="answer doc-body"><Markdown remarkPlugins={[remarkGfm]} components={components} urlTransform={keepFileUrls} skipHtml>{source}</Markdown></div>;
 }

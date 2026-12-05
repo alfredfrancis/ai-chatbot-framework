@@ -41,6 +41,10 @@ A closer look at what AI Chatbot Framework does. The [README](../README.md) has 
   at least 360px, and the width is remembered in the browser. It reloads when the agent changes files,
   keeping the scroll position. Links to other markdown files open in the panel; images load from Files; raw
   HTML is left out. The open document is in the URL (`?doc=path`), so reload and Back keep it.
+- **Images and files in replies** – the agent can put an image from the workspace in its answer as
+  `![what it shows](file:///workspace/path.png)` (a chart it made, a screenshot) and it shows in the chat,
+  fitted to the column. Links to `file:///workspace/…` open the file (a markdown file opens beside the chat);
+  web links open in a new tab. Images from the web are not loaded: the page only loads images from Files.
 - **Skills** – the open Agent Skills format (`skills/<name>/SKILL.md`). Upload a `.zip` or a `SKILL.md`,
   or let the agent write its own. Only names and descriptions are in the prompt until a task needs one.
   Type `/` in a chat to pick one: a message with `/name` in it (also a task's prompt) makes the agent

@@ -285,6 +285,7 @@ details.tools ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; color: 
 .answer h2 { font-size: 20px; line-height: 28px; letter-spacing: -0.01em; }
 .answer h3 { font-size: 17px; line-height: 26px; }
 .answer blockquote { padding: 0 var(--space-4); border-left: 2px solid var(--border-strong); color: var(--text-muted); }
+.answer img { display: block; max-width: 100%; height: auto; border-radius: var(--radius-md); border: 1px solid var(--border); }
 .answer hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-6) 0; }
 .answer pre { background: var(--bg-raised); border: 1px solid var(--border); padding: 12px 14px; border-radius: var(--radius-md); overflow-x: auto; }
 .answer :not(pre) > code { background: var(--bg-hover); padding: 1px 6px; border-radius: var(--radius-sm); font-size: 15px; }

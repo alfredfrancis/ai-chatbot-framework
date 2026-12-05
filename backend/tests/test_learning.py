@@ -69,6 +69,7 @@ async def test_prompt_order_and_rules(client, user):
         "Never present made-up data",
         ".acf/chats/",
         "No filler",
+        "![what it shows](file:///workspace/",
     ):
         assert rule in system
 
