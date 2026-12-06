@@ -1,4 +1,4 @@
-import { allowConsoleErrors, expect, test, type Page } from "./fixtures";
+import { allowConsoleErrors, SERVER_DOWN, expect, test, type Page } from "./fixtures";
 import { APPS, lastAssistant, say, shot, signUp, startApp, stopApp } from "./helpers";
 
 // Every app process comes back up even when a test fails halfway, so the specs after this one still run.
@@ -10,7 +10,7 @@ const marked = (page: Page) => page.evaluate(() => (window as unknown as { kept?
 const announced = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
 test("chat survives a 15 s restart", async ({ page }) => {
-  allowConsoleErrors(/net::ERR_CONNECTION_REFUSED/); // the app is down for 15 s on purpose
+  allowConsoleErrors(SERVER_DOWN); // the app is down for 15 s on purpose
   test.setTimeout(150_000);
   await signUp(page, "Rae");
   await say(page, "hello there");
@@ -101,6 +101,7 @@ test("a click while the connection is closing does not lose the reply", async ({
 });
 
 test("chat survives a restart onto the other replica", async ({ page }) => {
+  allowConsoleErrors(SERVER_DOWN); // each replica is stopped in turn on purpose
   test.skip(APPS.length < 2, "needs E2E_REPLICAS=2");
   test.setTimeout(150_000);
   const sockets: string[] = [];

@@ -22,6 +22,10 @@ function report(info: TestInfo, kind: string, items: string[]) {
 
 const extra = new Map<string, RegExp[]>();
 
+/** What the browser logs while a test has stopped the app on purpose: refused when it talks to the app directly,
+ *  an empty or reset response when the round-robin proxy of E2E_REPLICAS (CI) sits in front of it. */
+export const SERVER_DOWN = /net::ERR_(CONNECTION_(REFUSED|RESET|CLOSED|ABORTED)|EMPTY_RESPONSE|SOCKET_NOT_CONNECTED)/;
+
 /** For a test that breaks things on purpose (stops the app, goes offline, loads a blocked script): the console
  *  errors it expects. Anything else still fails it. */
 export function allowConsoleErrors(...patterns: RegExp[]) {
@@ -48,6 +52,13 @@ export const test = base.extend<{ consoleErrors: string[] }>({
   ],
 });
 
+/** An axe node as its selector, plus the measured colours for a contrast problem. */
+function describe(n: { target: unknown[]; any: { data?: unknown }[] }) {
+  const d = n.any[0]?.data as { fgColor?: string; bgColor?: string; contrastRatio?: number } | undefined;
+  const colours = d?.fgColor ? ` (${d.fgColor} on ${d.bgColor}: ${d.contrastRatio}:1)` : "";
+  return n.target.join(" ") + colours;
+}
+
 /** Serious and critical WCAG 2.2 A/AA problems on the page as it is now. Called by shot(). */
 export async function checkA11y(page: Page, where: string) {
   const axe = () => new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]);
@@ -64,7 +75,7 @@ export async function checkA11y(page: Page, where: string) {
   });
   const bad = violations
     .filter((v) => v.impact === "serious" || v.impact === "critical")
-    .map((v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(", ")}`);
+    .map((v) => `${v.id} (${v.impact}): ${v.help} — ${v.nodes.slice(0, 3).map(describe).join(", ")}`);
   if (!bad.length) return;
   if (REPORT) return report(base.info(), `a11y ${where}`, bad);
   expect(bad, `accessibility problems at ${where}`).toEqual([]);
