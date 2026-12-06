@@ -1211,7 +1211,7 @@ export default function ChatPage() {
         {sub && <span className="badge plain">Sub-agent</span>}
         {running && <span className="badge live"><span className="live-dot" />Working</span>}
         {usage && <ContextMeter usage={usage} open={usageOpen} setOpen={setUsageOpen} />}
-        <button ref={toggleButton} className={`btn ghost sm artifacts-toggle${shown ? " on" : ""}`} aria-label="Artifacts" aria-expanded={shown} aria-controls="artifacts"
+        <button ref={toggleButton} className={`btn ghost sm artifacts-toggle${shown ? " on" : ""}`} aria-label={artifacts?.length ? `Artifacts, ${artifacts.length}` : "Artifacts"} aria-expanded={shown} aria-controls="artifacts"
           title={shown ? "Hide artifacts" : "Show artifacts"} onClick={togglePanel}>
           <IconPanel />{artifacts?.length ? <span className="count">{artifacts.length}</span> : null}
         </button>

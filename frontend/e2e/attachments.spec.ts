@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, openSteps, say, shot, signUp } from "./helpers";
 
 const csv = (body: string) => ({ name: "sales.csv", mimeType: "text/csv", buffer: Buffer.from(body) });

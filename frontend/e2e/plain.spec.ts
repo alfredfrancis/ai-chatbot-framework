@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, say, shot, signUp } from "./helpers";
 
 // The chat in plain words: a calm message box, finished work folded to what it did, what the agent learned

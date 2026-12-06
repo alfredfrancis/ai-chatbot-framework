@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, openSteps, say, shot, signUp } from "./helpers";
 
 const SKILL = `---

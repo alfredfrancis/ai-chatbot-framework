@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, openSteps, say, shot, signUp } from "./helpers";
 
 test("a chat's artifacts panel lists the files attached to it and the files the agent made", async ({ page }) => {
@@ -10,7 +10,7 @@ test("a chat's artifacts panel lists the files attached to it and the files the 
   await expect(lastAssistant(page)).toContainText("Echo: Summarise this");
 
   // Closed by default; the toggle counts the chat's files
-  const toggle = page.getByRole("button", { name: "Artifacts", exact: true });
+  const toggle = page.getByRole("button", { name: /^Artifacts(, \d+)?$/ });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toContainText("1");
   await toggle.click();

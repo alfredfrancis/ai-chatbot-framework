@@ -126,7 +126,8 @@ export default function ProjectPage() {
             <Composer key={id} onSend={start} running={false} placeholder="Start a chat in this project" />
             <section className="stack" aria-labelledby="project-chats">
               <h2 className="subhead" id="project-chats">Chats</h2>
-              <div className="list" role="list" aria-label="Chats in this project">
+              {/* A list may only hold list items, so the empty state's box is no list. */}
+              <div className="list" {...(chats.length ? { role: "list", "aria-label": "Chats in this project" } : {})}>
                 {chats.length === 0 && <div className="empty">No chats yet. Whatever you start here follows this project's instructions.</div>}
                 {chats.map((c) => (
                   <div role="listitem" key={c.id}>
@@ -145,7 +146,7 @@ export default function ProjectPage() {
 
           <aside className="project-side" aria-label="Project setup">
             <Section title="Instructions"
-              action={editing !== "instructions" && <button className="btn ghost sm" aria-label="Edit instructions" onClick={() => edit("instructions")}>{p.instructions ? "Edit" : "Add"}</button>}>
+              action={editing !== "instructions" && <button className="btn ghost sm" aria-label={`${p.instructions ? "Edit" : "Add"} instructions`} onClick={() => edit("instructions")}>{p.instructions ? "Edit" : "Add"}</button>}>
               {editing === "instructions" ? (
                 <form className="stack" onSubmit={save({ instructions: draft.instructions })}>
                   <label htmlFor="project-instructions" className="sr-only">Instructions</label>

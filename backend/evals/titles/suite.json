@@ -1,0 +1,6 @@
+{
+  "description": "Chat titles (acf/agent/titles.py): a few words, in the user's language, about the chat, nothing invented.",
+  "threshold": 0.85,
+  "output": "title",
+  "env": {"ACF_AUTO_TITLES": "true"}
+}

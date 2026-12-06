@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, say, shot, signUp } from "./helpers";
 
 const fence = "```";

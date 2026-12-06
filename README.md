@@ -540,10 +540,14 @@ make test           # backend tests (Docker tests run when a daemon is available
 make e2e            # Playwright end-to-end tests (writes docs/screenshots/e2e)
 make e2e-docker     # the same with real Docker sandboxes (what CI runs)
 make lint
+make check          # before you push: lint, design rules, generated files, build, backend tests
+make evals          # the real prompts and code path against the fake model; make evals-real for a real one
 ```
 
 Tests never call a real model: `backend/tests/fakes/` has a scripted model server (Anthropic and OpenAI
-APIs), a dependency-free stdio MCP server and an OAuth-protected HTTP MCP server.
+APIs), a dependency-free stdio MCP server and an OAuth-protected HTTP MCP server. Evals do: see
+[backend/evals/README.md](backend/evals/README.md). End-to-end tests also fail on browser console errors and on
+serious accessibility problems (axe, WCAG 2.2 AA) at every screenshot.
 
 Design tokens live in `design/tokens.json` (mirroring the design system in Claude Design);
 `cd frontend && npm run tokens` regenerates `src/tokens.css`.

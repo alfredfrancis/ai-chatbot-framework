@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixtures";
 import { lastAssistant, say, shot, signUp } from "./helpers";
 
 /** Have the scripted model write files with the `write` tool, one call per file, in one reply. */
@@ -88,7 +88,7 @@ test("a document the agent writes opens beside the chat, rendered, and follows t
   await expect(page.getByRole("list", { name: "Files from this reply" }).nth(1).getByRole("button", { name: "Preview q3.md" })).toBeFocused();
 
   // From the artifacts list too, with a way back to the list
-  await page.getByRole("button", { name: "Artifacts", exact: true }).click();
+  await page.getByRole("button", { name: /^Artifacts(, \d+)?$/ }).click();
   const list = page.getByRole("complementary", { name: "Artifacts" });
   await list.getByRole("list", { name: "Produced files" }).getByRole("link", { name: /^q3\.md/ }).click();
   await expect(panel.getByRole("heading", { level: 1, name: "Weekly sales" })).toBeVisible();

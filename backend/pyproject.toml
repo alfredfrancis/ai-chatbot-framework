@@ -56,5 +56,28 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "ASYNC"]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "TID251"]
 ignore = ["B008", "ASYNC109"]  # explicit timeouts on subprocess helpers are intended
+
+[tool.ruff.lint.per-file-ignores]
+# The only places allowed what TID251 bans: model access (llm.py) and processes (sandbox.py). Tests drive both.
+"acf/llm.py" = ["TID251"]
+"acf/sandbox.py" = ["TID251"]
+"tests/**" = ["TID251"]
+"evals/**" = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# AGENTS.md rule 4: model access goes through LangChain in acf.llm (make_model). No provider SDKs elsewhere.
+"langchain.chat_models".msg = "Model access goes through acf.llm.make_model (AGENTS.md rule 4)."
+"anthropic".msg = "No provider SDKs outside acf/llm.py: use acf.llm.make_model (AGENTS.md rule 4)."
+"openai".msg = "No provider SDKs outside acf/llm.py: use acf.llm.make_model (AGENTS.md rule 4)."
+"langchain_anthropic".msg = "No provider SDKs outside acf/llm.py: use acf.llm.make_model (AGENTS.md rule 4)."
+"langchain_openai".msg = "No provider SDKs outside acf/llm.py: use acf.llm.make_model (AGENTS.md rule 4)."
+"langchain_google_genai".msg = "No provider SDKs outside acf/llm.py: use acf.llm.make_model (AGENTS.md rule 4)."
+"langchain_ollama".msg = "No provider SDKs outside acf/llm.py: use acf.llm.make_model (AGENTS.md rule 4)."
+# AGENTS.md rule 5: anything the agent executes goes through Sandbox (exec, or process() for long-lived ones).
+"subprocess".msg = "Run processes through acf.sandbox (Sandbox.exec / process) (AGENTS.md rule 5)."
+"asyncio.create_subprocess_exec".msg = "Run processes through acf.sandbox (Sandbox.exec / process) (AGENTS.md rule 5)."
+"asyncio.create_subprocess_shell".msg = "Run processes through acf.sandbox (Sandbox.exec / process) (AGENTS.md rule 5)."
+"os.system".msg = "Run processes through acf.sandbox (Sandbox.exec / process) (AGENTS.md rule 5)."
+"os.popen".msg = "Run processes through acf.sandbox (Sandbox.exec / process) (AGENTS.md rule 5)."

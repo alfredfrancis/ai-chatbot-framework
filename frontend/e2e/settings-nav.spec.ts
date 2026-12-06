@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContextOptions, type Page } from "./fixtures";
 import { accountMenu, nav, openAdmin, settingsPage, shot, signUp } from "./helpers";
 
 async function signInAsOwner(page: Page) {
@@ -16,7 +16,7 @@ test("the account menu holds Settings and Sign out; a member's Settings has no W
   await signUp(page, "Maya");
   // Admin is no longer in the main menu, for anyone.
   await expect(nav(page).getByRole("link", { name: "Admin" })).toHaveCount(0);
-  const toggle = nav(page).getByRole("button", { name: "Maya, account menu" });
+  const toggle = nav(page).getByRole("button", { name: /^Maya, (.+, )?account menu$/ });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   const menu = await accountMenu(page);
   await expect(toggle).toHaveAttribute("aria-expanded", "true");

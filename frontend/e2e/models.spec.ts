@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, openSettings, say, shot, signUp } from "./helpers";
 
 test("pick a chat's model and effort in the message box", async ({ page }) => {

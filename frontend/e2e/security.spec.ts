@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { allowConsoleErrors, expect, test, type Page } from "./fixtures";
 import { nav, openSettings, shot, signUp } from "./helpers";
 
 /** Records Content-Security-Policy violations on the page, so a policy that breaks the app fails here. */
@@ -39,6 +39,7 @@ test("the app works under its security headers", async ({ page }) => {
 });
 
 test("an HTML file in the workspace can't run scripts in the app", async ({ page }) => {
+  allowConsoleErrors(/Blocked script execution .* sandboxed/); // the block is what this test proves
   await signUp(page);
   await nav(page).getByRole("link", { name: "Files" }).click();
   const html = '<h1 id="t">Report</h1><script>document.getElementById("t").textContent = "ran"; window.ran = true;</script>';

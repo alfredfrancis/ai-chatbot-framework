@@ -72,11 +72,11 @@ function AccountMenu({ user, admin, sandbox }: { user: User; admin: boolean; san
   };
   return (
     <div className="menu account-menu" ref={box}>
-      <button type="button" className={`account-btn${open ? " on" : ""}`} aria-label={`${name}, account menu`} aria-haspopup="menu" aria-expanded={open}
+      <button type="button" className={`account-btn${open ? " on" : ""}`} aria-label={[name, sandbox && (SANDBOX_LABEL[sandbox] ?? `Sandbox ${sandbox}`), "account menu"].filter(Boolean).join(", ")} aria-haspopup="menu" aria-expanded={open}
         onClick={() => setOpen(!open)}>
-        <span className="avatar" aria-hidden="true">{name[0]}</span>
+        <span className="avatar initial" data-initial={name[0]} aria-hidden="true" />
         <span className="who">
-          <span className="name">{name}</span>
+          <span className="name">{name}</span>{" "}
           {sandbox && <span className="status" data-testid="sandbox-status">
             {LIVE.includes(sandbox) && <span className="live-dot" aria-hidden="true" />}{SANDBOX_LABEL[sandbox] ?? `Sandbox ${sandbox}`}
           </span>}
@@ -277,7 +277,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
         <nav className={`sidebar${navOpen ? " open" : ""}`} aria-label="Main">
           <Link to="/" className="brand-row" aria-label="AI Chatbot Framework home"><Lockup /></Link>
-          <button className="search-btn" aria-label="Search or run a command" onClick={() => setCmdOpen(true)}>
+          <button className="search-btn" aria-label="Search or run a command" aria-keyshortcuts="Meta+K" onClick={() => setCmdOpen(true)}>
             <IconSearch /><span>Search</span><Keys keys={["⌘", "K"]} />
           </button>
           <Link to="/" className="btn new-chat"><IconPlus />New chat<span className="kbd">C</span></Link>

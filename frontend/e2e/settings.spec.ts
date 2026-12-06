@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, openSettings, PORTS, say, shot, signUp } from "./helpers";
 
 test("switch to an OpenAI-compatible model server", async ({ page }) => {

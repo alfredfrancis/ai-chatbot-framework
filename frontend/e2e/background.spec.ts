@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, openSteps, say, shot, signUp } from "./helpers";
 
 const bash = (command: string, background = false) => `tool: bash ${JSON.stringify(background ? { command, background } : { command })}`;

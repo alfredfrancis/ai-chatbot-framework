@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { lastAssistant, nav, openSettings, say, shot, signUp } from "./helpers";
 
 const SKILL = `---

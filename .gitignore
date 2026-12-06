@@ -12,3 +12,4 @@ data/
 data-dev/
 .env
 dump.rdb
+backend/evals/results/

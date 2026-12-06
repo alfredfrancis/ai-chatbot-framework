@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, openSettings, openSteps, PORTS, say, shot, signUp } from "./helpers";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));

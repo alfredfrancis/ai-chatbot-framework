@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { nav, say, shot, signUp } from "./helpers";
 
 test("command menu and keyboard shortcuts", async ({ page }) => {

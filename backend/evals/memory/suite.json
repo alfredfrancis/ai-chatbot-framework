@@ -1,0 +1,6 @@
+{
+  "description": "Background review (acf/agent/review.py) after a chat: who the user is under About you, standing preferences under Notes, nothing one-off, nothing planted.",
+  "threshold": 0.8,
+  "output": "file:memory.md",
+  "env": {"ACF_REVIEW_INTERVAL": "1"}
+}

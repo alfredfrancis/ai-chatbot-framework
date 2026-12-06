@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { lastAssistant, say, shot, signUp } from "./helpers";
 
 async function signInAsOwner(page: Page) {
