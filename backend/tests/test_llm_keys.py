@@ -42,7 +42,8 @@ async def test_server_key_is_not_sent_to_another_provider(client, user, fake_llm
 
 async def test_server_key_is_not_sent_to_another_address_of_the_same_provider(client, user, fake_llm_url):
     other = fake_llm_url.replace("127.0.0.1", "localhost")
-    await client.put("/api/settings/providers/anthropic", json={"base_url": other})
+    r = await client.put("/api/settings/providers/anthropic", json={"base_url": other})
+    assert r.status_code == 200, r.text
     fake_llm.REQUESTS.clear()
     turn = await send(client, await new_chat(client), "hello")
     assert turn.final == "Echo: hello"
