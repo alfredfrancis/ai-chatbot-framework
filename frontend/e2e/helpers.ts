@@ -10,6 +10,11 @@ mkdirSync(SHOTS, { recursive: true });
 /** Also checks the page for serious accessibility problems (fixtures.ts), since a shot marks a key moment. */
 export async function shot(page: Page, name: string) {
   await page.waitForTimeout(250); // let transitions settle
+  // A personal app or chat view reloading its data is dimmed by OpenUI (opacity 0.7, faded): capture it settled.
+  await expect(page.getByRole("status", { name: "Loading data" })).toHaveCount(0);
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+    .map((a) => a.finished.catch(() => undefined))));
   await page.screenshot({ path: `${SHOTS}${name}.png` });
   await checkA11y(page, name);
 }
