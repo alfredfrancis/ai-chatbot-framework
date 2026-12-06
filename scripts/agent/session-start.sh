@@ -19,16 +19,11 @@ fi
 # Release tags let the guard hook tell released migrations apart (cloud clones come without tags).
 git fetch --tags --quiet origin 2>/dev/null || true
 
-if command -v dockerd >/dev/null; then
-  if ! docker info >/dev/null 2>&1; then
-    (dockerd >/tmp/dockerd.log 2>&1 &)
-    for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
-  fi
-  if docker info >/dev/null 2>&1; then
-    note+=("docker: running (as root you're refused a sandbox: run Docker tests via scripts/agent/as-user.sh)")
-  else
-    note+=("docker: dockerd did not start, see /tmp/dockerd.log; Docker tests will skip")
-  fi
+# Services start on demand, not here: as-user.sh starts dockerd (scripts/agent/docker-up.sh) when a run needs it.
+if docker info >/dev/null 2>&1; then
+  note+=("docker: running (as root you're refused a sandbox: run Docker tests via scripts/agent/as-user.sh)")
+elif command -v dockerd >/dev/null; then
+  note+=("docker: not started; scripts/agent/as-user.sh starts it when a run needs it")
 else
   note+=("docker: not installed; Docker tests will skip")
 fi
