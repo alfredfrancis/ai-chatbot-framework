@@ -81,6 +81,10 @@ class Settings:
     # providers that take an API key, so a user can't make the server use credentials from its environment
     # (e.g. bedrock with the machine's cloud role). The server's own provider is always allowed.
     llm_providers: str = field(default_factory=lambda: _env("LLM_PROVIDERS").strip() or DEFAULT_PROVIDERS)
+    # Addresses users give (remote MCP servers and their sign-in, a model server in Settings) are reached from
+    # this process, so only public ones are allowed (acf/netguard.py). Comma-separated host names, addresses
+    # or CIDR ranges on a private network users may reach too (e.g. "mcp.internal,10.1.2.0/24"); "*" = any.
+    allow_private_hosts: str = field(default_factory=lambda: _env("ALLOW_PRIVATE_HOSTS").strip())
     # The models users can pick (JSON list; see acf/models.py). Unset: a built-in list.
     models_file: str = field(default_factory=lambda: _env("MODELS_FILE").strip())
     # Ask OpenAI-compatible servers for token counts at the end of a stream (stream_options); false for a

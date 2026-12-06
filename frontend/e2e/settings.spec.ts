@@ -110,6 +110,18 @@ test("model errors are shown to the user", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("Could not reach the model");
 });
 
+test("a model server address on a private network is refused", async ({ page }) => {
+  await signUp(page);
+  await openSettings(page, "Models");
+  const openai = page.getByRole("region", { name: "OpenAI" });
+  await openai.getByRole("button", { name: "Add key" }).click();
+  await openai.getByLabel("OpenAI server address").fill("http://10.0.0.1:11434/v1");
+  await openai.getByLabel("OpenAI API key").fill("k");
+  await openai.getByRole("button", { name: "Save OpenAI key" }).click();
+  await expect(openai.getByRole("alert")).toContainText("10.0.0.1 is on a private network");
+  await shot(page, "12f-settings-private-model-address");
+});
+
 test.describe("phone and light mode", () => {
   test.use({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
   test("works on a phone in light mode", async ({ page }) => {

@@ -45,6 +45,24 @@ def kind_branches(tree: ast.AST) -> list[int]:
     return lines
 
 
+# Modules whose requests go to URLs users choose; their HTTP clients go through acf.netguard.
+USER_URL_MODULES = {"oauth.py", "mcp_client.py"}
+
+
+def unguarded_clients(tree: ast.AST) -> list[int]:
+    """An httpx/httpx2 client built without a transport (netguard's) in a module that requests URLs users chose:
+    it would reach private addresses from the app's process (AGENTS.md, Gotchas)."""
+    return [
+        n.lineno
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr in ("AsyncClient", "Client")
+        and getattr(n.func.value, "id", None) in ("httpx", "httpx2")
+        and not any(k.arg == "transport" for k in n.keywords)
+    ]
+
+
 def violations(rule, skip: set[str]) -> list[str]:
     found = []
     for path in sorted(ACF.rglob("*.py")):
@@ -63,6 +81,13 @@ def test_no_branching_on_the_sandbox_adapter():
     assert violations(kind_branches, {"sandbox.py", "config.py"}) == []
 
 
+def test_user_chosen_urls_go_through_netguard():
+    found = []
+    for name in sorted(USER_URL_MODULES):
+        found += [f"acf/{name}:{line}" for line in unguarded_clients(ast.parse((ACF / name).read_text()))]
+    assert found == []
+
+
 def test_rules_catch_violations():
     bad = ast.parse(
         textwrap.dedent(
@@ -72,13 +97,17 @@ def test_rules_catch_violations():
             if isinstance(box, DockerSandbox): pass
             if isinstance(box, (sandbox.LocalSandbox, int)): pass
             if config.settings.sandbox == "docker": pass
+            c = httpx.AsyncClient(timeout=5)
+            c = httpx2.AsyncClient(headers={})
+            c = httpx.AsyncClient(transport=netguard.transport())
             """
         )
     )
     assert settings_imports(bad) == [2, 3]
     assert kind_branches(bad) == [4, 5, 6]
+    assert unguarded_clients(bad) == [7, 8]
     good = ast.parse("from acf import config\nx = config.settings.sandbox\nisinstance(x, str)\n")
-    assert settings_imports(good) == [] and kind_branches(good) == []
+    assert settings_imports(good) == [] and kind_branches(good) == [] and unguarded_clients(good) == []
 
 
 def test_ruff_bans_provider_sdks_and_processes():

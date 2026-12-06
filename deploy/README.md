@@ -66,6 +66,15 @@ itself. Allow extra destinations with `ACF_SANDBOX_ALLOW="10.1.2.3/32"` in the u
 Check it from a sandbox (Files → any chat): `run: python3 -c "import socket; socket.create_connection(('169.254.169.254', 80), 3)"`
 should fail with "Network is unreachable".
 
+### The app's own requests
+
+Some requests leave from the app, not from a sandbox: remote MCP servers users add (and their OAuth
+sign-in), and the model server address a user can set in **Settings → Models**. The firewall above doesn't
+cover them, so the app itself refuses private, loopback, link-local (169.254.169.254), shared and reserved
+addresses there, on every redirect, and connects to the address it checked (no DNS rebinding). Allow a
+private MCP or model server with `ACF_ALLOW_PRIVATE_HOSTS="mcp.internal,10.1.2.0/24"`. Your own
+`ACF_LLM_BASE_URL` is not checked.
+
 ## 4. The rest
 
 - Set `ACF_SECRET_KEY` (`openssl rand -base64 48`). It encrypts users' API keys, MCP configurations and OAuth
