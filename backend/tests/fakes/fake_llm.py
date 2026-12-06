@@ -12,6 +12,8 @@ Rules (applied to the latest user text):
   [Review] …                  -> a background review: for the latest earlier user message
                                  "learn: <path> | <content>" (backslash-n = newline) it writes the file, else
                                  "Nothing to save."
+  learn slowly: <s> <path> | <content> -> as "learn:", but when it is the latest user message the review's next
+                                 step (after the write) waits <s> seconds: a review still running
   summarise the conversation… -> compaction summary
   tool: <name> <json args>    -> calls any tool by name (one per line = several calls at once)
   slow: <seconds> <text>      -> waits, then "Echo: <text>" (a model that is still thinking)
@@ -54,6 +56,16 @@ app = FastAPI()
 REQUESTS: list[dict[str, Any]] = []
 
 
+LEARN = ("learn:", "learn slowly:")
+
+
+def _review_delay(users: list[str]) -> float:
+    """Seconds a review's step after a tool result waits: from "learn slowly:" as the latest user message."""
+    if len(users) >= 2 and users[-1].startswith("[Review]") and users[-2].lower().startswith("learn slowly:"):
+        return float(users[-2].split(":", 1)[1].split()[0])
+    return 0
+
+
 def decide(
     last_user: str | None,
     tool_result: str | None,
@@ -65,7 +77,7 @@ def decide(
 ) -> dict:
     """Return {"text": str} and optionally {"calls": [(name, args), ...]}."""
     if last_user is None and tool_result is not None:
-        return {"text": f"Result: {tool_result[:2000]}"}
+        return {"text": f"Result: {tool_result[:2000]}", "delay": _review_delay(history_users or [])}
     text = (last_user or "").strip()
     low = text.lower()
     if text.startswith("[App:") and "\n" in text:
@@ -81,10 +93,13 @@ def decide(
         words = re.sub(r"^[a-z]+:\s*", "", first).split()[:5]
         return {"text": f'"{" ".join(words).capitalize()}."'}
     if text.startswith("[Review]"):
-        learn = next((u for u in reversed(history_users or []) if u.lower().startswith("learn:")), None)
+        learn = next((u for u in reversed(history_users or []) if u.lower().startswith(LEARN)), None)
         if not learn:
             return {"text": "Nothing to save."}
-        path, _, content = learn[6:].partition("|")
+        rest = learn.split(":", 1)[1]
+        if learn.lower().startswith("learn slowly:"):
+            rest = rest.strip().partition(" ")[2]
+        path, _, content = rest.partition("|")
         return {"calls": [("write", {"path": path.strip(), "content": content.strip().replace("\\n", "\n")})]}
     if low.startswith("run:"):
         return {"calls": [("bash", {"command": text[4:].strip()})], "text": "Running that now."}
