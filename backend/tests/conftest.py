@@ -88,6 +88,9 @@ def acf_env(fake_llm_url):
             "ACF_LLM_API_KEY": "test-key",
             "ACF_SCHEDULER": "false",
             "ACF_AUTO_TITLES": "false",  # an extra model call after first replies; tests that want it turn it on
+            # The fakes (MCP, OAuth, model servers) listen on 127.0.0.1, a private address users can't reach by
+            # default (acf/netguard.py); tests that check the guard empty this.
+            "ACF_ALLOW_PRIVATE_HOSTS": "127.0.0.1",
         }
     )
     # ACF_TEST_DB_URL runs the suite against another database, e.g. PostgreSQL in CI.

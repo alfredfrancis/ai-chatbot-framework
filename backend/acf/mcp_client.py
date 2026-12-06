@@ -40,7 +40,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.message import SessionMessage
 
-from acf import oauth, workspace
+from acf import netguard, oauth, workspace
 from acf.agent.tools import Tool, ToolContext, ToolResult
 from acf.sandbox import Sandbox, SandboxProcess
 
@@ -224,7 +224,11 @@ class _Connection:
                 raise NeedsAuth()
             if status == 0:
                 raise ConnectionError(f"Could not reach {urlparse(cfg.url).netloc}. Check the address.")
-        async with httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(CALL_TIMEOUT, connect=20)) as http:
+        async with httpx2.AsyncClient(
+            headers=headers,
+            timeout=httpx2.Timeout(CALL_TIMEOUT, connect=20),
+            transport=netguard.transport(httpx2),  # the app's network, not the sandbox's: public addresses only
+        ) as http:
             async with Client(
                 streamable_http_client(cfg.url, http_client=http), read_timeout_seconds=CALL_TIMEOUT
             ) as client:

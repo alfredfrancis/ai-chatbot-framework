@@ -20,7 +20,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, SystemMessage
 from opentelemetry.trace import SpanKind
 
-from acf import config, models, telemetry, usage
+from acf import config, models, netguard, telemetry, usage
 from acf.prices import Tokens
 
 # What "fast" means for a sub-agent, per provider (ACF_SUBAGENT_FAST_MODEL overrides it).
@@ -61,6 +61,7 @@ class LLMConfig:
     task_id: int | None = None
     billed: bool = True  # the server's key pays; False when the user's own key does
     safety_identifier: str = ""  # opaque per-user id for providers that expect one (e.g. Kado)
+    own_address: bool = False  # base_url is the user's, so it may only reach public addresses (acf.netguard)
 
     @property
     def key(self) -> str:
@@ -96,6 +97,7 @@ class LLMConfig:
             user_id=user.id,
             billed=server_address and not own_key,
             safety_identifier=_safety_identifier(user) if provider == "kado" else "",
+            own_address=bool(base_url) and not server_address,
         )
 
     @classmethod
@@ -215,7 +217,15 @@ async def traced(cfg: LLMConfig, purpose: usage.Purpose, messages: list[BaseMess
 
     The row is written when the call ends: answered, cancelled (stopped, or restarted by steering), or failed
     after the answer began. Tokens the provider didn't report are estimated from `messages` and what came
-    back. A call that failed before any answer (the provider refused it) records nothing."""
+    back. A call that failed before any answer (the provider refused it) records nothing.
+
+    A model server address the user set is checked first (acf.netguard): the provider library connects from this
+    process, so it may only reach public addresses."""
+    if cfg.own_address and cfg.base_url:
+        try:
+            await netguard.check_url_async(cfg.base_url)
+        except netguard.AddressError as e:
+            raise LLMError(f"Your model server address can't be used: {e}") from None
     attrs = {
         "gen_ai.operation.name": "chat",
         "gen_ai.provider.name": cfg.provider,

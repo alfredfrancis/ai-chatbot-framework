@@ -42,6 +42,7 @@ backend/acf/
   sandbox.py         Sandbox port + adapters: DockerSandbox (one container per user), LocalSandbox (dev only)
   docker_proxy.py    the only holder of the Docker socket in production; allows sandbox operations only
   secrets_box.py     encryption at rest for secret DB columns (db.EncryptedText, ACF_SECRET_KEY)
+  netguard.py        outbound HTTP to user-chosen URLs (MCP, OAuth, model address): public addresses only, pinned
   mcp_client.py      config parsing, McpHub (one asyncio task per server connection), mcp_call + .acf/mcp/ files
   oauth.py           OAuth client for remote MCP servers
   projects.py        projects: instructions + an optional workspace folder; chats and tasks belong to one via project_id
@@ -135,6 +136,10 @@ test(s) (and eval cases for AI behaviour). 3. Implement. 4. `make check`, then `
   proxy to get a feature working without a test that the unsafe variant is still refused.
 - The server's model key only goes to the server's own provider and address (`LLMConfig.for_user`).
 - Columns holding secrets use `EncryptedText`; never put secrets in other columns.
+- The app's own requests to a URL a user chose (remote MCP, OAuth endpoints, a user's model address) go through
+  `acf.netguard` (`netguard.client()` / `netguard.transport(httpx2)`, or `check_url` when a library connects); a
+  user's URL must never reach a private address from the app process (`tests/test_netguard.py`). Never show a
+  remote server's response body to the user.
 - The agent can make symlinks in its sandbox and the app sees the whole data volume: every workspace path the
   app reads or writes on its own (memory, skills, the review) goes through `workspace.resolve` / `workspace.inside`,
   never a bare `root / rel` (`tests/test_workspace_links.py`).

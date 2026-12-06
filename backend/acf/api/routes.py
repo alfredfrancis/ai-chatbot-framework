@@ -28,6 +28,7 @@ from acf import (
     mailer,
     mcp_presets,
     models,
+    netguard,
     notifications,
     oauth,
     oidc,
@@ -830,6 +831,11 @@ def put_provider(
     conn = conns.get(provider, {"api_key": "", "base_url": ""})
     if (body.api_key or base_url != conn["base_url"]) and not budget.user_keys_allowed():
         raise HTTPException(403, "Your company pays for AI here, so your own API keys are turned off.")
+    if base_url and base_url != conn["base_url"] and not models.uses_server_key(provider, base_url):
+        try:
+            netguard.check_url(base_url)  # reached from this process: public addresses only
+        except netguard.AddressError as e:
+            raise HTTPException(400, str(e)) from None
     conn["base_url"] = base_url
     if body.api_key is not None:
         conn["api_key"] = body.api_key.strip()

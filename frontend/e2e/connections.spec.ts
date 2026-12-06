@@ -95,6 +95,19 @@ test("edit, turn off, rename and delete a connection", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Connect your first app" })).toBeVisible();
 });
 
+test("a connection to a private network address is refused", async ({ page }) => {
+  // The app connects to remote servers itself, so a member can't point it at the cloud's metadata address or
+  // other internal services; only 127.0.0.1 (the fakes) is allowed in these tests (ACF_ALLOW_PRIVATE_HOSTS).
+  await signUp(page);
+  await openConnections(page);
+  await addRemote(page, "internal", "http://169.254.169.254/mcp");
+  const row = page.getByTestId("server-internal");
+  await expect(row).toContainText("Not working");
+  await expect(row).toContainText("169.254.169.254 is on a private network");
+  await expect(row).toContainText("An administrator can allow it with ACF_ALLOW_PRIVATE_HOSTS.");
+  await shot(page, "09d-connections-private-address");
+});
+
 test("form validation errors are shown", async ({ page }) => {
   await signUp(page);
   await openConnections(page);

@@ -314,6 +314,7 @@ Each chat can switch model and effort from its message box.
 |---|---|---|
 | `ACF_LLM_PROVIDER` | `anthropic` | Any LangChain provider id (`anthropic`, `openai`, `ollama`, `google_genai`, …) or `kado` (Managed Free) |
 | `ACF_LLM_PROVIDERS` | providers that take an API key | Providers users may choose (comma-separated, `*` = any). The server's own is always allowed |
+| `ACF_ALLOW_PRIVATE_HOSTS` | none | Remote MCP servers (and their sign-in) and model server addresses that users enter are reached from the app itself, so they may only be public addresses. List private host names, addresses or CIDR ranges users may reach too (comma-separated, `*` = any), e.g. `mcp.internal,10.1.2.0/24`. `ACF_LLM_BASE_URL` is never checked |
 | `ACF_LLM_MODEL` | `claude-opus-5-5` / `gpt-4.1-mini` / `kado` | Default model |
 | `ACF_MODELS_FILE` | built-in list | JSON list of the models users can pick, with their effort levels, default effort and token window (see below) |
 | `ACF_CUSTOM_MODELS` | `true` | Users may add models of their own; `false` limits everyone to the models list |

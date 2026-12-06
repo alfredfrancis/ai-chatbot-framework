@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import re
 import secrets
 import time
@@ -21,7 +22,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 
-from acf import bus
+from acf import bus, netguard
 from acf.db import OAuthToken, session_scope, utcnow
 
 TIMEOUT = 20
@@ -29,9 +30,32 @@ TIMEOUT = 20
 # timeout applies to each phase (connect, write, read, pool).
 HOLD_TIMEOUT = 4 * TIMEOUT + 10
 
+log = logging.getLogger("acf.oauth")
+
 
 class OAuthError(RuntimeError):
     pass
+
+
+# Every request here goes to an address a user chose (the server, or one its metadata names), from this process:
+# netguard keeps them to public addresses, and a reply's body is logged, never shown, so a refused request can't
+# read a page back to the user.
+def _refused(what: str, r: httpx.Response) -> OAuthError:
+    log.warning("%s refused by %s (%s): %r", what, r.request.url, r.status_code, r.text[:300])
+    return OAuthError(f"{what} failed: the sign-in server answered {r.status_code}.")
+
+
+def _unreadable(what: str, r: httpx.Response) -> OAuthError:
+    log.warning("%s: unreadable answer from %s: %r", what, r.request.url, r.text[:300])
+    return OAuthError(f"{what} failed: the sign-in server's answer could not be read.")
+
+
+def _json(r: httpx.Response) -> dict | None:
+    try:
+        data = r.json()
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _origin(url: str) -> str:
@@ -51,14 +75,11 @@ def parse_www_authenticate(header: str) -> dict[str, str]:
 async def _get_json(client: httpx.AsyncClient, url: str) -> dict | None:
     try:
         r = await client.get(url, headers={"Accept": "application/json"})
-    except httpx.HTTPError:
+    except (httpx.HTTPError, httpx.InvalidURL):
         return None
     if r.status_code != 200:
         return None
-    try:
-        return r.json()
-    except ValueError:
-        return None
+    return _json(r)
 
 
 async def probe(server_url: str, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str]]:
@@ -73,14 +94,14 @@ async def probe(server_url: str, headers: dict[str, str] | None = None) -> tuple
             "clientInfo": {"name": "acf", "version": "1"},
         },
     }
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+    async with netguard.client(timeout=TIMEOUT) as client:
         try:
             r = await client.post(
                 server_url,
                 json=body,
                 headers={"Accept": "application/json, text/event-stream", **(headers or {})},
             )
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL):
             return 0, {}
     return r.status_code, parse_www_authenticate(r.headers.get("www-authenticate", ""))
 
@@ -88,7 +109,7 @@ async def probe(server_url: str, headers: dict[str, str] | None = None) -> tuple
 async def discover(server_url: str) -> dict[str, Any]:
     """Return authorization-server metadata for an MCP server URL."""
     _, www = await probe(server_url)
-    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as client:
+    async with netguard.client(timeout=TIMEOUT, follow_redirects=True) as client:
         prm = None
         candidates = []
         if www.get("resource_metadata"):
@@ -101,7 +122,8 @@ async def discover(server_url: str) -> dict[str, Any]:
             prm = await _get_json(client, url)
             if prm:
                 break
-        issuer = (prm or {}).get("authorization_servers", [origin])[0]
+        servers = (prm or {}).get("authorization_servers")
+        issuer = servers[0] if isinstance(servers, list) and servers and isinstance(servers[0], str) else origin
         iorigin, ipath = _origin(issuer), _path(issuer)
         meta_urls = []
         if ipath:
@@ -143,7 +165,16 @@ def _row(db, user_id: int, name: str) -> OAuthToken | None:
 
 
 async def start(user_id: int, name: str, server_url: str, oauth_cfg: dict, redirect_uri: str) -> str:
+    try:
+        return await _start(user_id, name, server_url, oauth_cfg, redirect_uri)
+    except netguard.AddressError as e:
+        raise OAuthError(str(e)) from None
+
+
+async def _start(user_id: int, name: str, server_url: str, oauth_cfg: dict, redirect_uri: str) -> str:
     meta = await discover(server_url)
+    if not isinstance(meta.get("authorization_endpoint"), str):
+        raise OAuthError("Sign-in failed: the server's sign-in settings name no authorization endpoint.")
     with session_scope() as db:
         row = _row(db, user_id, name)
         if row is None:
@@ -161,20 +192,25 @@ async def start(user_id: int, name: str, server_url: str, oauth_cfg: dict, redir
                 raise OAuthError(
                     "This server does not support automatic sign-up. Add an oauth.client_id to its configuration."
                 )
-            async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-                r = await client.post(
-                    reg,
-                    json={
-                        "client_name": "AI Chatbot Framework",
-                        "redirect_uris": [redirect_uri],
-                        "grant_types": ["authorization_code", "refresh_token"],
-                        "response_types": ["code"],
-                        "token_endpoint_auth_method": "none",
-                    },
-                )
+            try:
+                async with netguard.client(timeout=TIMEOUT) as client:
+                    r = await client.post(
+                        str(reg),
+                        json={
+                            "client_name": "AI Chatbot Framework",
+                            "redirect_uris": [redirect_uri],
+                            "grant_types": ["authorization_code", "refresh_token"],
+                            "response_types": ["code"],
+                            "token_endpoint_auth_method": "none",
+                        },
+                    )
+            except (httpx.HTTPError, httpx.InvalidURL):
+                raise OAuthError("Client registration failed: could not reach the sign-in server.") from None
             if r.status_code >= 400:
-                raise OAuthError(f"Client registration failed ({r.status_code}): {r.text[:300]}")
-            client_info = r.json()
+                raise _refused("Client registration", r)
+            client_info = _json(r)
+            if not client_info or not isinstance(client_info.get("client_id"), str):
+                raise _unreadable("Client registration", r)
             client_info.setdefault("redirect_uris", [redirect_uri])
         verifier, challenge = _pkce()
         state = secrets.token_urlsafe(24)
@@ -209,15 +245,25 @@ async def _token_request(meta: dict, client_info: dict, data: dict) -> dict:
     auth = None
     if client_info.get("client_secret"):
         auth = (client_info["client_id"], client_info["client_secret"])
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        r = await client.post(meta["token_endpoint"], data=data, auth=auth, headers={"Accept": "application/json"})
+    try:
+        async with netguard.client(timeout=TIMEOUT) as client:
+            r = await client.post(
+                str(meta.get("token_endpoint") or ""), data=data, auth=auth, headers={"Accept": "application/json"}
+            )
+    except netguard.AddressError as e:
+        raise OAuthError(str(e)) from None
+    except (httpx.HTTPError, httpx.InvalidURL):
+        raise OAuthError("Token request failed: could not reach the sign-in server.") from None
     if r.status_code >= 400:
-        raise OAuthError(f"Token request failed ({r.status_code}): {r.text[:300]}")
-    tokens = r.json()
-    if "access_token" not in tokens:
-        raise OAuthError("Token response had no access_token")
-    if tokens.get("expires_in"):
-        tokens["expires_at"] = time.time() + float(tokens["expires_in"])
+        raise _refused("Token request", r)
+    tokens = _json(r)
+    if not tokens or not isinstance(tokens.get("access_token"), str):
+        raise _unreadable("Token request", r)
+    try:
+        if tokens.get("expires_in"):
+            tokens["expires_at"] = time.time() + float(tokens["expires_in"])  # some servers send a string
+    except (TypeError, ValueError):
+        pass
     return tokens
 
 

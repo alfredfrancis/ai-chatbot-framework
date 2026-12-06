@@ -31,6 +31,8 @@ export ACF_SANDBOX_PREFIX=acf-e2e
 export ACF_ADMIN_EMAIL=owner@example.com ACF_ADMIN_PASSWORD="owner password" ACF_ADMIN_NAME=Olivia
 export ACF_ALLOW_SIGNUP=true
 export ACF_MCP_PRESETS_FILE="$ROOT/frontend/e2e/presets.json"
+# The fake MCP and model servers listen on 127.0.0.1; any other private address stays refused (connections.spec).
+export ACF_ALLOW_PRIVATE_HOSTS=127.0.0.1
 cd "$ROOT/backend"
 PORT="${ACF_PORT:-8765}"
 export ACF_PUBLIC_URL="http://127.0.0.1:$PORT"  # invite links point here
