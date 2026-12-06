@@ -65,6 +65,11 @@ def maybe_start(user: User, chat_id: int) -> asyncio.Task | None:
     return task
 
 
+def running() -> list[asyncio.Task]:
+    """This process's titles being made (shutdown stops them before the bus closes: the first message stays)."""
+    return list(_active.values())
+
+
 async def wait(chat_id: int) -> None:
     """Wait for the chat's title, if one is being made (tests)."""
     task = _active.get(chat_id)
