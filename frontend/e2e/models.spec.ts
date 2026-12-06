@@ -57,8 +57,12 @@ test("the model list: turn models on and off, set a token window, choose the def
   await expect(models.getByRole("status")).toHaveText("Saved");
   await expect(anthropic.getByTestId("model-row").filter({ hasText: "Claude Sonnet 5.5" })).toContainText("Default");
   await page.getByLabel("Default model", { exact: true }).selectOption({ label: "Claude Opus 5.5 (server default)" });
+  // Saved after the model's save (in order): the reload waits for it, or it would cancel it.
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/settings") && r.request().method() === "PUT"
+    && r.request().postDataJSON()?.effort === "max");
   await page.getByLabel("Default effort").selectOption("max");
   await expect(page.getByLabel("Default effort")).toHaveValue("max");
+  await saved;
   await page.reload();
   await expect(page.getByLabel("Default model", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("Default effort")).toHaveValue("max");
