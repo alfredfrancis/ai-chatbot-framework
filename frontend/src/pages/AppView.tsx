@@ -50,7 +50,7 @@ function AppChat({ title, chatId, session, onSend, onClose }: {
         {chatId && <Link className="btn ghost sm" to={`/c/${chatId}`} title="Open this chat on its own page">Open chat</Link>}
         <button className="btn ghost icon" aria-label="Close chat" title="Close chat" onClick={onClose}><IconX /></button>
       </div>
-      <div className="app-chat-scroll" ref={scroller}>
+      <div className="app-chat-scroll" ref={scroller} tabIndex={0} role="region" aria-label="Conversation">
         {entries.length === 0 && !running ? (
           <div className="app-chat-empty">
             <span className="hero" aria-hidden="true"><Mark size={32} /></span>

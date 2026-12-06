@@ -264,6 +264,7 @@ details.tools ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; color: 
 
 /* ---------- chat ---------- */
 .chat-scroll { flex: 1; overflow-y: auto; padding: var(--space-8); }
+.chat-scroll:focus-visible, .app-chat-scroll:focus-visible { outline-offset: -2px; } /* inside the edge: the column clips it */
 .thread { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; font-size: 17px; line-height: 27px; }
 .user-msg { align-self: flex-end; max-width: 80%; background: var(--bg-elevated); border: 1px solid var(--border); padding: 12px 16px;
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-lg);

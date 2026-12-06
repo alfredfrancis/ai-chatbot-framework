@@ -1234,7 +1234,8 @@ export default function ChatPage() {
       </Topbar>
       <div className="chat-layout">
         <div className="chat-col">
-          <div className="chat-scroll" ref={scroller}>
+          {/* Focusable, so the keyboard can scroll a conversation with nothing focusable in it (WCAG 2.1.1). */}
+          <div className="chat-scroll" ref={scroller} tabIndex={0} role="region" aria-label="Conversation">
             <ModelNames.Provider value={namesOf(options)}>
               <Thread entries={entries} running={running} queued={queued} chatId={sid} onPrompt={(t) => { if (!sub) send(t, sid); }} onOpenDoc={openDoc} />
             </ModelNames.Provider>

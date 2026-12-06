@@ -98,3 +98,24 @@ test("replies appear word by word, and stopping keeps what was shown", async ({ 
   await page.reload();
   await expect(lastAssistant(page)).toHaveText(shown);
 });
+
+test("a long conversation scrolls from the keyboard on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signUp(page);
+  for (const n of [1, 2, 3, 4, 5, 6]) {
+    await say(page, `message number ${n}, long enough to take a few lines on a phone screen like this one`);
+    await expect(lastAssistant(page)).toContainText(`message number ${n}`);
+  }
+  // Nothing in it takes focus, so the conversation itself does: arrows and Home/End scroll it (WCAG 2.1.1).
+  const conversation = page.getByRole("region", { name: "Conversation" });
+  await conversation.focus();
+  await expect(conversation).toBeFocused();
+  await expect.poll(() => conversation.evaluate((el) => el.scrollTop)).toBeGreaterThan(0); // follows the newest
+  // Home again if the chat was still gliding down to the newest message when it was first pressed.
+  await expect(async () => {
+    await page.keyboard.press("Home");
+    expect(await conversation.evaluate((el) => el.scrollTop)).toBe(0);
+  }).toPass({ intervals: [500] });
+  await expect(conversation).toBeFocused();
+  await shot(page, "85-phone-long-chat");
+});
