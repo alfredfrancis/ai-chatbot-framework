@@ -656,6 +656,7 @@ a.lrow:hover { text-decoration: none; }
 .app-page { gap: var(--space-6); }
 .app-working { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 14px; color: var(--accent-text); white-space: nowrap; }
 .oui-problems { margin: 0; padding-left: 18px; font-family: var(--font-mono); font-size: 14px; }
+.oui-root { position: relative; }
 .oui-screen { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
 .oui-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .oui-card > .btn, .oui-screen > .btn, .oui-card > .oui-confirm { align-self: flex-start; }

@@ -10,6 +10,8 @@ PY="${PYTHON:-$ROOT/.venv/bin/python}"
 DATA="${E2E_DATA_DIR:-$ROOT/frontend/test-results/acf-data}"
 rm -rf "$DATA" && mkdir -p "$DATA"
 export ACF_DATA_DIR="$DATA"
+# Before anything opens the database: emptying it below reads its stored secrets with this key.
+export ACF_SECRET_KEY="${ACF_SECRET_KEY:-e2e-secret-key-that-is-long-enough-0000}"
 # E2E_DB_URL (e.g. PostgreSQL in CI) is emptied first so every run starts clean; default is SQLite in $DATA.
 if [ -n "${E2E_DB_URL:-}" ]; then
   export ACF_DB_URL="$E2E_DB_URL"
@@ -29,7 +31,6 @@ export ACF_SANDBOX_PREFIX=acf-e2e
 export ACF_ADMIN_EMAIL=owner@example.com ACF_ADMIN_PASSWORD="owner password" ACF_ADMIN_NAME=Olivia
 export ACF_ALLOW_SIGNUP=true
 export ACF_MCP_PRESETS_FILE="$ROOT/frontend/e2e/presets.json"
-export ACF_SECRET_KEY="${ACF_SECRET_KEY:-e2e-secret-key-that-is-long-enough-0000}"
 cd "$ROOT/backend"
 PORT="${ACF_PORT:-8765}"
 export ACF_PUBLIC_URL="http://127.0.0.1:$PORT"  # invite links point here

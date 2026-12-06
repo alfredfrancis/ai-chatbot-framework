@@ -592,7 +592,21 @@ def _new_run(user: User, chat_id: int, run_id: str) -> Run:
 
 async def _submit(user: User, chat_id: int, item: dict[str, Any], steer: str | None = None) -> tuple[bus.Feed, bool]:
     """Put an item in the chat's inbox, then start a run here or leave it to the one running (anywhere).
-    Returns (the feed of the run that reads it, whether that run was already running)."""
+    Returns (the feed of the run that reads it, whether that run was already running).
+
+    Shielded: a caller cancelled meanwhile (a connection that ends cancels its requests) must not leave the item in
+    the inbox with no run to read it, or the chat claimed for a run that never starts (working, until the claim
+    expires). Once submitted, the item is answered, as for a connection that ends after its run started."""
+    task = asyncio.create_task(_submit_now(user, chat_id, item, steer))
+    _submitting.add(task)  # held until done: the loop keeps only weak references to tasks
+    task.add_done_callback(_submitting.discard)
+    return await asyncio.shield(task)
+
+
+_submitting: set[asyncio.Task] = set()
+
+
+async def _submit_now(user: User, chat_id: int, item: dict[str, Any], steer: str | None) -> tuple[bus.Feed, bool]:
     b = bus.current()
     await b.push(chat_id, item)
     for _ in range(100):

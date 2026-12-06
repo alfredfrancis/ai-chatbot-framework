@@ -1,4 +1,4 @@
-import { Renderer, type ActionEvent, type OpenUIError, type ParseResult } from "@openuidev/react-lang";
+import { Renderer, useRendererQuery, type ActionEvent, type OpenUIError, type ParseResult } from "@openuidev/react-lang";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { Attachment } from "../acp";
@@ -13,6 +13,23 @@ type Session = ReturnType<typeof useSession>;
 
 const CHAT_KEY = "acf.app-chat";
 const chatPref = () => { try { return localStorage.getItem(CHAT_KEY) === "open"; } catch { return false; } };
+
+/**
+ * The app's screen. OpenUI dims it (opacity 0.7) and shows a spinner whenever a Query fetches; a Query with a
+ * refresh interval fetches every few seconds, so after the first load that would flicker the whole screen and
+ * drop its text below AA contrast each time. Only the first load is shown; later fetches update in place.
+ */
+function Screen() {
+  const { isLoading } = useRendererQuery();
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { if (!isLoading) setLoaded(true); }, [isLoading]);
+  return (
+    <div className="oui-root">
+      {!loaded && <Renderer.QueryLoading />}
+      <Renderer.Content style={loaded ? { opacity: 1 } : undefined} />
+    </div>
+  );
+}
 
 /**
  * The app's own chat, on the right: what the user says here changes the app, and the screen follows. It is not
@@ -204,8 +221,10 @@ export default function AppPage() {
               </div>
             )}
             <AppApiContext.Provider value={appApi}>
-              <Renderer key={id} response={app.source} library={openuiLibrary} isStreaming={false}
-                toolProvider={tools} onAction={onAction} onError={onError} onParseResult={onParse} />
+              <Renderer.Root key={id} response={app.source} library={openuiLibrary} isStreaming={false}
+                toolProvider={tools} onAction={onAction} onError={onError} onParseResult={onParse}>
+                <Screen />
+              </Renderer.Root>
             </AppApiContext.Provider>
           </div>
         </div>

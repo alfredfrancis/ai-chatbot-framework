@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type KeyboardEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type KeyboardEvent } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -512,9 +512,18 @@ export function Composer({ onSend, onStop, running, background = false, placehol
     const next = `${text.slice(0, slash.start)}/${s.name} ${text.slice(end).replace(/^ /, "")}`;
     setText(next);
     setSlash(null);
-    const caret = slash.start + s.name.length + 2;
-    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(caret, caret); });
+    caretTo.current = slash.start + s.name.length + 2;
   };
+  // The caret goes after the picked "/name " as the text changes, before the next key can arrive: placed a frame
+  // later, it would jump back over what was typed meanwhile.
+  const caretTo = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (caretTo.current === null || !el) return;
+    el.focus();
+    el.setSelectionRange(caretTo.current, caretTo.current);
+    caretTo.current = null;
+  }, [text]);
   const uploading = pending.some((p) => !p.file && !p.error);
   const files = pending.flatMap((p) => (p.file ? [p.file] : []));
   // While the connection is down the message stays in the box; it can be sent once the connection is back.

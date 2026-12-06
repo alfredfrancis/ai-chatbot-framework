@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type McpPreset, type McpServer } from "../api";
 import { PageHeader, Topbar, useApp } from "../App";
 import { MoreMenu } from "../components/Menu";
@@ -283,6 +283,10 @@ export default function ConnectionsPage() {
   const [presets, setPresets] = useState<McpPreset[]>([]);
   const [presetError, setPresetError] = useState("");
 
+  // Edits in the JSON view that aren't saved yet: a refresh (the first load, a connection changing state) keeps them.
+  const dirty = useRef(false);
+  dirty.current = config !== saved;
+
   const refresh = useCallback(async () => {
     setServers(null);
     const [c, r, p] = await Promise.all([
@@ -291,7 +295,7 @@ export default function ConnectionsPage() {
       api.get<{ presets: McpPreset[] }>("/mcp/presets"),
     ]);
     setPresets(p.presets);
-    setConfig(c.config);
+    if (!dirty.current) setConfig(c.config);
     setSaved(c.config);
     setListError(r.error ?? "");
     setServers(r.servers);
@@ -307,6 +311,7 @@ export default function ConnectionsPage() {
     setMsg("");
     try {
       await api.put("/mcp/config", { config });
+      setSaved(config);
       setMsg("Saved");
       changed();
     } catch (e) {

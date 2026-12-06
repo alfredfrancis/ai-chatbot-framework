@@ -284,6 +284,9 @@ class Connection:
                     continue  # a response; this agent sends no requests to the client
                 if "id" in msg:
                     self._spawn(self._request(msg))
+                    # Let it start before the next frame: an end of the connection queued right behind a prompt
+                    # would cancel it unstarted, and a message the server received would be dropped unanswered.
+                    await asyncio.sleep(0)
                 else:
                     await self._notification(msg["method"], msg.get("params") or {})
         except WebSocketDisconnect:

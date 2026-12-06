@@ -24,6 +24,12 @@ test("command menu and keyboard shortcuts", async ({ page }) => {
   await page.keyboard.press("g");
   await page.keyboard.press("f");
   await expect(page).toHaveURL(/\/files$/);
+  // A G pressed as a page change lands still counts: here the page changes between the two keys.
+  await page.keyboard.press("g");
+  await nav(page).getByRole("link", { name: "Skills" }).click();
+  await expect(page).toHaveURL(/\/skills$/);
+  await page.keyboard.press("f");
+  await expect(page).toHaveURL(/\/files$/);
   await page.keyboard.press("c");
   await expect(page).toHaveURL(/\/$/);
   await nav(page).getByRole("button", { name: /Search or run a command/ }).click();

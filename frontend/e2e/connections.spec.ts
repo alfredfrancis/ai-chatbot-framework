@@ -113,9 +113,18 @@ test("form validation errors are shown", async ({ page }) => {
 
 test("JSON view: invalid configuration is rejected with a clear message", async ({ page }) => {
   await signUp(page);
+  // The page's first load answers after the person has typed (slow connections): what they typed stays.
+  let answer!: () => void;
+  const held = new Promise<void>((r) => { answer = r; });
+  await page.route("**/api/mcp/servers", async (route) => { await held; await route.continue(); });
   await openConnections(page);
   await page.getByRole("button", { name: "Edit as JSON" }).click();
   await page.getByLabel("Configuration (JSON)").fill('{"mcpServers": {"x": {}}}');
+  const loaded = page.waitForResponse("**/api/mcp/servers");
+  answer();
+  await loaded;
+  await page.unroute("**/api/mcp/servers");
+  await expect(page.getByLabel("Configuration (JSON)")).toHaveValue('{"mcpServers": {"x": {}}}');
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText('"x" needs either a "command"');
 
