@@ -23,7 +23,8 @@ test("a chat's artifacts panel lists the files attached to it and the files the 
   await say(page, "write: report.md | # Weekly sales");
   await expect(lastAssistant(page)).toContainText("Result: Wrote report.md");
   await say(page, "run: mkdir -p out && echo 'mon 120' > out/chart.txt");
-  await expect(page.getByTestId("assistant-msg")).toHaveCount(3);
+  // The turn ends with the command's result (it says "Running that now." first: two replies in one turn).
+  await expect(lastAssistant(page)).toContainText("Result: [exit code 0]");
   await openSteps(page);
   await expect(page.getByTestId("tool-step").last()).toContainText("Ran mkdir");
   const produced = panel.getByRole("list", { name: "Produced files" });

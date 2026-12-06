@@ -155,6 +155,8 @@ test("a task whose server dies mid-run shows as stopped", async ({ page }) => {
   await page.goto("/tasks");
   await expect(async () => {
     await page.reload();
+    // Fonts load after the load event: reloading before they arrive cancels them (a console error).
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await expect(row).toContainText("Stopped", { timeout: 1000 });
   }).toPass({ timeout: 90_000, intervals: [2000] });
   await expect(row).toContainText("Next");

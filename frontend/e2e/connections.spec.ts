@@ -116,7 +116,7 @@ test("JSON view: invalid configuration is rejected with a clear message", async 
   // The page's first load answers after the person has typed (slow connections): what they typed stays.
   let answer!: () => void;
   const held = new Promise<void>((r) => { answer = r; });
-  await page.route("**/api/mcp/servers", async (route) => { await held; await route.continue(); });
+  await page.route("**/api/mcp/servers", async (route) => { await held; await route.fulfill({ json: { error: null, servers: [] } }); });
   await openConnections(page);
   await page.getByRole("button", { name: "Edit as JSON" }).click();
   await page.getByLabel("Configuration (JSON)").fill('{"mcpServers": {"x": {}}}');
