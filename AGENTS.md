@@ -116,9 +116,9 @@ you ran, and attach the evidence (screenshots for UI, eval tables for AI). Self-
 ## Guardrails for agents
 
 `.claude/settings.json` wires hooks from `scripts/agent/`: at session start (cloud only) it installs missing
-dependencies, starts `dockerd` and fetches release tags; before a tool call it refuses hand edits to generated
-files and released migrations, `--no-verify` and force-push (the refusal names the right command); after an edit
-it formats the Python file. Rules ruff can't express are AST tests in `backend/tests/test_architecture.py`; ruff
+dependencies and fetches release tags, and starts no services (`as-user.sh` starts `dockerd` when a run needs it);
+before a tool call it refuses hand edits to generated files and released migrations, `--no-verify` and force-push
+(the refusal names the right command); after an edit it formats the Python file. Rules ruff can't express are AST tests in `backend/tests/test_architecture.py`; ruff
 TID251 bans provider SDKs outside `llm.py` and processes outside `sandbox.py`.
 
 ## Workflow
