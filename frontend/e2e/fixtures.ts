@@ -12,8 +12,10 @@ const REPORT = process.env.E2E_CHECKS_REPORT === "1";
 const OUT = new URL("../test-results/", import.meta.url);
 
 /** Console messages that are expected, not bugs: the browser logs every 4xx/5xx response, and specs drive error
- *  states (wrong password, signed out, refused upload) on purpose. A failed request still fails its own test. */
-const ALLOWED = [/Failed to load resource: the server responded with a status of \d{3}/];
+ *  states (wrong password, signed out, refused upload) on purpose. A failed request still fails its own test.
+ *  ERR_NETWORK_CHANGED: Chromium drops requests in flight when the host's network interfaces change, which
+ *  happens whenever Docker starts a sandbox container (a new veth) on the CI runner; the app can't cause it. */
+const ALLOWED = [/Failed to load resource: the server responded with a status of \d{3}/, /net::ERR_NETWORK_CHANGED/];
 
 function report(info: TestInfo, kind: string, items: string[]) {
   mkdirSync(OUT, { recursive: true });
