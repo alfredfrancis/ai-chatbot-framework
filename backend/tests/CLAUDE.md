@@ -9,7 +9,7 @@
   `config.reload_settings()`. Read `config.settings`, never `from acf.config import settings`
   (`test_architecture.py` fails on it).
 - **Docker tests refuse root** (sandboxes never run as root). In a root container run them as a normal user:
-  `scripts/agent/as-user.sh make test`. Without a daemon they skip; the session-start hook starts `dockerd`.
+  `scripts/agent/as-user.sh make test`. Without a daemon they skip; `as-user.sh` starts `dockerd` on demand.
 - **Both databases**: `ACF_TEST_DB_URL=postgresql://… make test`. PostgreSQL enforces column lengths.
 - **Architecture rules** live in `test_architecture.py` (AST) and ruff TID251 (`pyproject.toml`). Each rule has a
   case proving it catches a violation; keep it that way when adding one.

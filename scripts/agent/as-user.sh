@@ -3,12 +3,13 @@
 # Sandboxes refuse to run as root (sandbox._owner), so Docker tests and `make e2e-docker` need this:
 #   scripts/agent/as-user.sh make test
 #   scripts/agent/as-user.sh make e2e-docker
-# It makes the user (ACF_DEV_USER, default acfdev) once, adds it to the docker group, gives it the folders the
-# tests write, and copies a CA bundle it can't read (e.g. under /root) to a readable place.
+# It starts dockerd if it isn't running (docker-up.sh), makes the user (ACF_DEV_USER, default acfdev) once, adds it
+# to the docker group, gives it the folders the tests write, and copies a CA bundle it can't read (e.g. under /root) to a readable place.
 set -euo pipefail
 [ $# -gt 0 ] || { echo "usage: $0 <command> [args…]" >&2; exit 64; }
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 if [ "$(id -u)" != 0 ]; then cd "$ROOT" && exec "$@"; fi
+"$ROOT/scripts/agent/docker-up.sh"
 
 U="${ACF_DEV_USER:-acfdev}"
 id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash "$U"
