@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 
+from acf import artifacts as artifacts_mod
 from acf import skills, workspace
 from acf.agent import review
 from acf.db import Message, session_scope
@@ -128,3 +129,36 @@ async def test_system_prompt_never_loads_linked_files_outside_the_workspace(clie
     chat_id = (await client.post("/api/chats", json={})).json()["id"]
     system = (await send(client, chat_id, "show system")).final
     assert "<memory" in system and SECRET not in system
+
+
+def relpath(path: str, start: Path) -> str:
+    return os.path.relpath(path, start)
+
+
+async def test_artifacts_never_list_linked_files_outside_the_workspace(client, user):
+    from tests.test_artifacts import age_workspace, artifacts
+
+    uid, theirs = user["id"], other_files()
+    age_workspace(uid)
+    root = workspace.workspace_dir(uid)
+    target = relpath(theirs["memory"], root)
+    folder = relpath(theirs["skill_dir"], root)
+    chat_id = (await client.post("/api/chats", json={})).json()["id"]
+    # A command makes links to the other user's file and folder and changes the file while it runs.
+    await send(
+        client,
+        chat_id,
+        f"run: ln -s {target} x && ln -s {folder} d && echo more >> x && touch d/SKILL.md && echo 1 > mine.txt",
+    )
+    await send(client, chat_id, "write: x | through the link")  # refused: the path leads outside
+    assert (root / "x").is_symlink() and (root / "d").is_symlink()
+    # The scan for changed files does not follow the links (it never looks at the other user's files).
+    changed = [rel for _, rel in artifacts_mod._changed_during(root.resolve(), [(0, 2**40)])]
+    assert "mine.txt" in changed and "x" not in changed and not any(rel.startswith("d/") for rel in changed)
+
+    r = await client.get(f"/api/chats/{chat_id}/artifacts")
+    assert r.status_code == 200, r.text
+    assert await artifacts(client, chat_id) == [("produced", "mine.txt")]
+    size = len(read(theirs["memory"]).encode())
+    assert all(a["size"] != size for a in r.json() if a["path"] != "mine.txt")
+    assert SECRET in read(theirs["memory"])

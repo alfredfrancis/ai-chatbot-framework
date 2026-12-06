@@ -10,6 +10,7 @@ Files that no longer exist, hidden paths and the steering files (context.md, mem
 
 from __future__ import annotations
 
+import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,9 +66,17 @@ def _changed_during(root: Path, windows: list[tuple[float, float]]) -> list[tupl
         if i >= MAX_SCAN:
             break
         rel = p.relative_to(root)
-        if any(part.startswith(".") for part in rel.parts) or not p.is_file():
+        if any(part.startswith(".") for part in rel.parts):
             continue
-        mtime = p.stat().st_mtime
+        # lstat: a link (the agent can make them) is never followed, so a target in another user's workspace
+        # is not even looked at; a linked file inside the workspace is found under its own path.
+        try:
+            st = p.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        mtime = st.st_mtime
         if any(a <= mtime <= b for a, b in windows):
             found.append((mtime, str(rel)))
     return sorted(found)
@@ -98,10 +107,13 @@ def chat_artifacts(db: Session, chat_id: int, user_id: int) -> list[dict]:
 
     out = []
     for rel, kind in kinds.items():
-        p = root / rel
-        if not p.is_file():
+        p = workspace.inside(user_id, rel)  # resolved again: a path may have become a link since
+        try:
+            st = p.lstat() if p else None
+        except OSError:
             continue
-        st = p.stat()
+        if st is None or not stat.S_ISREG(st.st_mode):
+            continue
         modified = datetime.fromtimestamp(st.st_mtime, UTC).replace(tzinfo=None).isoformat() + "Z"
         out.append({"path": rel, "name": p.name, "kind": kind, "size": st.st_size, "modified_at": modified})
     return out
