@@ -303,3 +303,81 @@ async def test_a_process_that_dies_frees_its_chats(cluster, account, spare):
         assert stored(int(sid))[-1] == "Echo: back again"
         notes = stored(int(sid), "user")
         assert any("ended when the server restarted" in n for n in notes)
+
+
+@pytest.fixture
+def reviewing(cluster_env):
+    """Processes that review a chat after every turn (ACF_REVIEW_INTERVAL=1), with a given shutdown grace."""
+    started: list[Replica] = []
+
+    def start(name: str, grace: float) -> Replica:
+        r = Replica({**cluster_env, "ACF_REVIEW_INTERVAL": "1", "ACF_SHUTDOWN_GRACE": str(grace)}, name)
+        started.append(r)
+        r.wait_ready()
+        return r
+
+    try:
+        yield start
+    finally:
+        for r in started:
+            r.stop()
+        for r in started:
+            assert "Traceback" not in r.output() and " ERROR " not in r.output(), r.output()
+
+
+def review_notes(chat_id: int) -> list[dict]:
+    with session_scope() as db:
+        rows = db.query(Message).filter_by(chat_id=chat_id, role="note").order_by(Message.id)
+        return [dict(m.raw or {}) for m in rows]
+
+
+def stop_cleanly(replica: Replica, sig: int = signal.SIGTERM) -> None:
+    replica.proc.send_signal(sig)
+    # uvicorn re-raises the signal once it has shut down cleanly
+    assert replica.proc.wait(20) in (0, -signal.SIGTERM), replica.output()
+    assert "Traceback" not in replica.output() and " ERROR " not in replica.output(), replica.output()
+
+
+async def test_a_review_started_while_shutting_down_finishes_before_the_bus_closes(account, reviewing):
+    cookie, _ = account
+    leaving = reviewing("leaving", grace=15)
+    async with acp_to(leaving, cookie) as conn:
+        sid = (await conn.request("session/new", {"cwd": "/", "mcpServers": []}))["sessionId"]
+        await conn.request("session/prompt", text_prompt(sid, "learn: memory.md | ## Notes\\n- Likes coffee"))
+        for _ in range(100):  # the first turn's review
+            if review_notes(int(sid)):
+                break
+            await asyncio.sleep(0.1)
+        sent = asyncio.create_task(conn.request("session/prompt", text_prompt(sid, "slow: 1.5 almost done")))
+        await asyncio.sleep(0.5)
+        # The run finishes during the grace and starts a review, which has to finish before the bus closes.
+        await asyncio.to_thread(stop_cleanly, leaving)
+        sent.cancel()
+    assert stored(int(sid)) == ["Echo: learn: memory.md | ## Notes\\n- Likes coffee", "Echo: almost done"]
+    assert [n.get("review_at") for n in review_notes(int(sid))] == [1, 2]
+
+
+async def test_a_review_still_running_at_shutdown_is_stopped_and_runs_again_later(account, reviewing):
+    cookie, user_id = account
+    leaving, staying = reviewing("leaving", grace=1), reviewing("staying", grace=15)
+    async with acp_to(leaving, cookie) as conn:
+        sid = (await conn.request("session/new", {"cwd": "/", "mcpServers": []}))["sessionId"]
+        await conn.request("session/prompt", text_prompt(sid, "learn slowly: 60 memory.md | ## Notes\\n- Likes tea"))
+        for _ in range(100):  # the review has written memory.md and is thinking about its next step
+            if "Likes tea" in (workspace.read_file(user_id, "memory.md") or ""):
+                break
+            await asyncio.sleep(0.1)
+        await asyncio.to_thread(stop_cleanly, leaving)
+    # What it changed is recorded (and can be undone), but the review isn't done: no review_at.
+    [note] = review_notes(int(sid))
+    assert "review_at" not in note and note["learned"] == [{"name": "memory.md", "added": False}]
+    assert "before" in note
+    # The chat's next turn, on any process, reviews it again.
+    async with acp_to(staying, cookie) as conn:
+        await conn.request("session/load", {"sessionId": sid, "cwd": "/", "mcpServers": []})
+        assert (await conn.request("session/prompt", text_prompt(sid, "hello")))["stopReason"] == "end_turn"
+        for _ in range(100):
+            if len(review_notes(int(sid))) == 2:
+                break
+            await asyncio.sleep(0.1)
+    assert review_notes(int(sid))[-1].get("review_at") == 2
