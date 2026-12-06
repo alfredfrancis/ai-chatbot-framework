@@ -695,6 +695,7 @@ async def shutdown(grace: float) -> None:
     """Scale in / restart: let running agents finish for `grace` seconds, then stop them and the jobs.
     Only this event loop's work (tests serve a second app in a thread of the same process)."""
     loop = asyncio.get_running_loop()
+    deadline = loop.time() + grace
     runs = lambda: [r for r in RUNS.values() if r.task and not r.task.done() and r.task.get_loop() is loop]  # noqa: E731
     jobs = [j for j in JOBS.values() if j.task.get_loop() is loop]
     if runs():
@@ -707,6 +708,15 @@ async def shutdown(grace: float) -> None:
     pending = [t for t in [*(r.task for r in runs()), *(j.task for j in jobs)] if t and not t.done()]
     if pending:
         await asyncio.wait(pending, timeout=STOPPED_RUNS_TIMEOUT)
+    # Reviews and titles (some started just now by runs that finished) use the bus: they get what is left of
+    # the grace, then stop before it closes. A stopped review stays due (review.py).
+    after = [t for t in [*review.running(), *titles.running()] if t.get_loop() is loop and not t.done()]
+    if after:
+        await asyncio.wait(after, timeout=max(0.0, deadline - loop.time()))
+    for task in after:
+        task.cancel()
+    if stopping := [t for t in after if not t.done()]:
+        await asyncio.wait(stopping, timeout=STOPPED_RUNS_TIMEOUT)
 
 
 # ------------------------------------------------------------------ chat watchers

@@ -6,7 +6,9 @@ ends. It sends the model the same system prompt and history as the run (so the p
 is reused) plus REVIEW_PROMPT, with read, write and edit limited to memory.md, context.md (read only) and
 skills/. Writes go through the same checks as the agent's (memory size limit, injection scan). Nothing it
 says is added to the chat; a note row records the review (`raw.review_at` = user messages so far) and, when
-files changed, says which, so the user sees it in the chat. One review per user at a time.
+files changed, says which, so the user sees it in the chat. One review per user at a time. A review stopped
+part way (the process shuts down, the account is deactivated) records what it changed without `review_at`,
+so the chat's next turn, on any process, starts it again.
 
 The note also keeps what the changed files held before (`raw.before`, text files up to UNDO_MAX bytes in all)
 and a hash of what they hold after (`raw.after`), so the user can undo what was learned (`undo`) as long as
@@ -205,6 +207,11 @@ async def _review_once(user: User, chat_id: int, users: int, system: str) -> Non
         await bus.current().unlock(lock)
 
 
+def running() -> list[asyncio.Task]:
+    """This process's running reviews (shutdown stops them before the bus closes)."""
+    return list(_active.values())
+
+
 def cancel(user_id: int) -> None:
     """Stop the user's running review in this process (a deactivated or deleted account)."""
     task = _active.get(user_id)
@@ -223,7 +230,7 @@ async def _review(user: User, chat_id: int, users: int, system: str) -> None:
     from acf.agent import loop  # loop starts reviews
 
     before_files = _files(user.id)
-    before = _hashes(before_files)
+    stopped: asyncio.CancelledError | None = None
     try:
         cfg = LLMConfig.for_chat(user, chat_id)
         if await asyncio.to_thread(budget.stops, cfg):
@@ -255,17 +262,34 @@ async def _review(user: User, chat_id: int, users: int, system: str) -> None:
                         status="error" if result.is_error else "success",
                     )
                 )
-    except asyncio.CancelledError:
-        raise
+    except asyncio.CancelledError as e:
+        # The process is shutting down or the account was deactivated. What was already changed is recorded (so
+        # it shows and can be undone), but not as a review: it stays due and runs after the chat's next turn.
+        stopped = e
+        log.info("review of chat %s stopped; it runs again after the chat's next turn", chat_id)
     except Exception:  # noqa: BLE001 - a review is best effort
         log.exception("review of chat %s failed", chat_id)
     after_files = _files(user.id)
+    await _record(chat_id, None if stopped else users, before_files, after_files)
+    if stopped:
+        raise stopped
+
+
+async def _record(
+    chat_id: int, users: int | None, before_files: dict[str, bytes], after_files: dict[str, bytes]
+) -> None:
+    """Save the review's note: what changed (with what undo needs) and, for a finished review, `review_at`."""
+    from acf.agent import loop
+
+    before = _hashes(before_files)
     updated = changed(before, _hashes(after_files))
+    if users is None and not updated:
+        return
     text = f"Learned from this chat: updated {', '.join(updated)}." if updated else ""
     with session_scope() as db:
         if db.get(Chat, chat_id) is None:
             return  # deleted meanwhile
-    raw: dict[str, Any] = {"review_at": users}
+    raw: dict[str, Any] = {} if users is None else {"review_at": users}
     if updated:
         roots = {rel.split("/")[0] if rel == workspace.MEMORY_FILE else "/".join(rel.split("/")[:2]) for rel in before}
         raw["learned"] = [{"name": name, "added": name not in roots} for name in updated]
