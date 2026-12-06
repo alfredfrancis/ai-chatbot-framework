@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { lastAssistant, nav, openSteps, PORTS, say, shot, signUp } from "./helpers";
 
 const echoServer = readFileSync(new URL("../../backend/tests/fakes/echo_mcp.py", import.meta.url));

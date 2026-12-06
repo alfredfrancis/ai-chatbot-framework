@@ -1,0 +1,117 @@
+"""Rules from AGENTS.md that a linter can't express, checked on the source. Ruff (TID251, pyproject.toml) covers
+provider SDKs and processes; these cover the rest. Each rule has a case proving it catches a violation."""
+
+from __future__ import annotations
+
+import ast
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+ACF = Path(__file__).resolve().parents[1] / "acf"
+SANDBOX_CLASSES = {"DockerSandbox", "LocalSandbox", "KubernetesSandbox"}
+
+
+def settings_imports(tree: ast.AST) -> list[int]:
+    """`from acf.config import settings` (or `from .config import settings`) binds the object at import time, so
+    a test's `config.reload_settings()` never reaches it. Always read `config.settings`."""
+    return [
+        n.lineno
+        for n in ast.walk(tree)
+        if isinstance(n, ast.ImportFrom)
+        and (n.module or "").split(".")[-1] == "config"
+        and any(a.name == "settings" for a in n.names)
+    ]
+
+
+def kind_branches(tree: ast.AST) -> list[int]:
+    """Branching on the sandbox adapter (isinstance(x, DockerSandbox), settings.sandbox == "docker") outside
+    sandbox.py: every adapter must behave the same behind the Sandbox port (AGENTS.md rule 5)."""
+    lines = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "isinstance" and len(n.args) == 2:
+            kinds = n.args[1].elts if isinstance(n.args[1], ast.Tuple) else [n.args[1]]
+            if any(getattr(k, "id", getattr(k, "attr", None)) in SANDBOX_CLASSES for k in kinds):
+                lines.append(n.lineno)
+        if isinstance(n, ast.Compare):
+            for side in [n.left, *n.comparators]:
+                if (
+                    isinstance(side, ast.Attribute)
+                    and side.attr == "sandbox"
+                    and getattr(side.value, "attr", "") == "settings"
+                ):
+                    lines.append(n.lineno)
+    return lines
+
+
+def violations(rule, skip: set[str]) -> list[str]:
+    found = []
+    for path in sorted(ACF.rglob("*.py")):
+        if path.name in skip or "migrations" in path.parts:
+            continue
+        for line in rule(ast.parse(path.read_text(), str(path))):
+            found.append(f"{path.relative_to(ACF.parent)}:{line}")
+    return found
+
+
+def test_settings_are_read_through_config_module():
+    assert violations(settings_imports, {"config.py"}) == []
+
+
+def test_no_branching_on_the_sandbox_adapter():
+    assert violations(kind_branches, {"sandbox.py", "config.py"}) == []
+
+
+def test_rules_catch_violations():
+    bad = ast.parse(
+        textwrap.dedent(
+            """
+            from acf.config import settings
+            from .config import reload_settings, settings as s
+            if isinstance(box, DockerSandbox): pass
+            if isinstance(box, (sandbox.LocalSandbox, int)): pass
+            if config.settings.sandbox == "docker": pass
+            """
+        )
+    )
+    assert settings_imports(bad) == [2, 3]
+    assert kind_branches(bad) == [4, 5, 6]
+    good = ast.parse("from acf import config\nx = config.settings.sandbox\nisinstance(x, str)\n")
+    assert settings_imports(good) == [] and kind_branches(good) == []
+
+
+def test_ruff_bans_provider_sdks_and_processes():
+    """The TID251 ban in pyproject.toml refuses provider SDKs and subprocesses in app modules (checked on stdin,
+    named as an app module so pyproject's per-file rules apply)."""
+    probe = "import subprocess\n\nimport anthropic\nfrom langchain_openai import ChatOpenAI\n"
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--select",
+            "TID251",
+            "--output-format",
+            "concise",
+            "--stdin-filename",
+            "acf/_ban_probe.py",
+            "-",
+        ],
+        cwd=ACF.parent,
+        input=probe,
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert out.stdout.count("TID251") == 3, out.stdout
+    assert "AGENTS.md rule 4" in out.stdout and "AGENTS.md rule 5" in out.stdout
+    allowed = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--select", "TID251", "--stdin-filename", "acf/sandbox.py", "-"],
+        cwd=ACF.parent,
+        input="import subprocess\n",
+        capture_output=True,
+        text=True,
+    )
+    assert allowed.returncode == 0, allowed.stdout

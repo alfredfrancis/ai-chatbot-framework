@@ -9,6 +9,7 @@ import { action, createLibrary, defineComponent, reactive, useStateField, useTri
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { SCROLL_TABLE } from "../components/MarkdownDoc";
 import { z } from "zod/v4";
 import { BarChart, LineChart, PieChart, Progress } from "./charts";
 
@@ -84,7 +85,7 @@ const Text = defineComponent({
   props: z.object({ markdown: z.string() }),
   component: ({ props }) =>
     props.markdown?.trim() ? (
-      <div className="answer"><Markdown remarkPlugins={[remarkGfm]}>{props.markdown}</Markdown></div>
+      <div className="answer"><Markdown remarkPlugins={[remarkGfm]} components={{ table: SCROLL_TABLE }}>{props.markdown}</Markdown></div>
     ) : <p className="hint">Nothing here yet.</p>,
 });
 
@@ -157,7 +158,7 @@ const Tabs = defineComponent({
       <div className="oui-tabs">
         <div className="seg" role="tablist">
           {tabs.map((t, i) => (
-            <button key={i} id={`${base}-t${i}`} className="btn ghost sm" role="tab" aria-selected={i === at} aria-pressed={i === at}
+            <button key={i} id={`${base}-t${i}`} className="btn ghost sm" role="tab" aria-selected={i === at}
               aria-controls={`${base}-p${i}`} tabIndex={i === at ? 0 : -1} onClick={() => setOpen(i)} onKeyDown={keys}>
               {t?.props?.title ?? `Tab ${i + 1}`}
             </button>

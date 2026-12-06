@@ -53,7 +53,10 @@ frontend/src/        React + Vite; pages/ per screen; openui/ = the component li
 design/              tokens.json (source of truth), README.md (brand book), components.css
 PRODUCT.md           who it's for, purpose, principles, accessibility bar (read before UI or copy work)
 DESIGN.md            generated: tokens.json as DESIGN.md frontmatter + design/README.md (for design tools)
-frontend/e2e/        Playwright specs; they also write docs/screenshots/e2e/*.png
+frontend/e2e/        Playwright specs (import from ./fixtures: console + axe checks); they write docs/screenshots/e2e/*.png
+backend/evals/       evals: the real prompts and code path against a model (README.md); results/ is git-ignored
+docs/specs/          one spec per feature (_template.md); docs/review.md is the strict review checklist
+scripts/agent/       coding-agent hooks (session start, guard, format) and as-user.sh (run as non-root)
 sandbox/Dockerfile   the sandbox image
 deploy/              Caddyfile, host hardening guide (gVisor, userns-remap), sandbox egress firewall
 ```
@@ -68,6 +71,9 @@ make e2e          # build web app + Playwright (local sandbox)
 make e2e-docker   # same with real Docker sandboxes (CI)
 make e2e-replicas # same with two app processes behind a round-robin proxy (CI runs Docker + two)
 make lint         # ruff + tsc
+make check        # before you push: lint, design rules, guard self-test, generated files, build, test-fast
+make evals        # evals offline (fake model); make evals-real uses ACF_LLM_* and the LLM judge
+scripts/agent/as-user.sh make test   # as root (cloud sessions): Docker tests need a non-root user
 ```
 
 ## Rules
@@ -97,11 +103,29 @@ make lint         # ruff + tsc
    components; inline 1.75px stroke SVG icons in `components/icons.tsx`. Light + dark + 390px wide must
    all work; real buttons/labels (tests select by role and label). Keyboard: ⌘K menu, `C`, `G`+letter.
 8. **Style**: Python 3.12, ruff (line length 120), type hints on public functions; TypeScript strict.
+9. **AI behaviour is measured.** A change to what the model is told (prompts, the review, titles, built-in
+   skills) runs `make evals-real` before and after; a bad answer gets a failing eval case first, then the fix.
+   Never lower a threshold or a check to make a run pass.
+
+## Definition of done
+
+`make check` passes; `make test` (with Docker, as a non-root user) and `make e2e` pass, `make e2e-docker` for
+sandbox/MCP changes; evals for AI changes. The PR follows `.github/pull_request_template.md`: tick only commands
+you ran, and attach the evidence (screenshots for UI, eval tables for AI). Self-review against `docs/review.md`.
+
+## Guardrails for agents
+
+`.claude/settings.json` wires hooks from `scripts/agent/`: at session start (cloud only) it installs missing
+dependencies, starts `dockerd` and fetches release tags; before a tool call it refuses hand edits to generated
+files and released migrations, `--no-verify` and force-push (the refusal names the right command); after an edit
+it formats the Python file. Rules ruff can't express are AST tests in `backend/tests/test_architecture.py`; ruff
+TID251 bans provider SDKs outside `llm.py` and processes outside `sandbox.py`.
 
 ## Workflow
 
-1. Read the relevant modules and tests. 2. Write the failing test(s). 3. Implement. 4. `make lint test e2e`
-(and `make e2e-docker` for sandbox/MCP changes). 5. Update README/docs when behaviour or config changes.
+1. Read the relevant modules and tests; for a feature, write `docs/specs/<slug>/spec.md`. 2. Write the failing
+test(s) (and eval cases for AI behaviour). 3. Implement. 4. `make check`, then `make test e2e` (and
+`make e2e-docker` for sandbox/MCP changes). 5. Update README/docs when behaviour or config changes.
 
 ## Gotchas
 

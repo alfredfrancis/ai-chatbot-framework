@@ -1,15 +1,17 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, type Page } from "@playwright/test";
+import { checkA11y, expect, type Page } from "./fixtures";
 
 let n = 0;
 const SHOTS = fileURLToPath(new URL("../../docs/screenshots/e2e/", import.meta.url));
 mkdirSync(SHOTS, { recursive: true });
 
 /** Save a screenshot of the current state into docs/screenshots/e2e/<name>.png. */
+/** Also checks the page for serious accessibility problems (fixtures.ts), since a shot marks a key moment. */
 export async function shot(page: Page, name: string) {
   await page.waitForTimeout(250); // let transitions settle
   await page.screenshot({ path: `${SHOTS}${name}.png` });
+  await checkA11y(page, name);
 }
 
 export async function signUp(page: Page, name = "Maya") {

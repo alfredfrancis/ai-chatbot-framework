@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { lastAssistant, nav, openSteps, say, shot, signUp } from "./helpers";
 
 const COCKPIT = { title: "Cockpit", description: "What needs you today", order: 1 };

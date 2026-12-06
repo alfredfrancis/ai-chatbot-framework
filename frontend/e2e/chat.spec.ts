@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, openSteps, say, shot, signUp } from "./helpers";
 
 test("home, chat, sandbox commands and history", async ({ page }) => {

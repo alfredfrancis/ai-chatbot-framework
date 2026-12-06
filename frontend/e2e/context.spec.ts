@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, say, shot, signUp } from "./helpers";
 
 test("a chat shows how full the context window is and what fills it", async ({ page }) => {

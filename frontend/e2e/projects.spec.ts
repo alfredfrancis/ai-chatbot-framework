@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { lastAssistant, nav, say, shot, signUp } from "./helpers";
 
 async function newProject(page: Page, name: string, about = "") {
@@ -12,7 +12,7 @@ async function newProject(page: Page, name: string, about = "") {
 }
 
 async function setInstructions(page: Page, text: string) {
-  await page.getByRole("button", { name: "Edit instructions" }).click();
+  await page.getByRole("button", { name: /^(Add|Edit) instructions$/ }).click();
   await page.getByRole("textbox", { name: "Instructions" }).fill(text);
   await page.getByRole("button", { name: "Save instructions" }).click();
   await expect(page.getByTestId("project-instructions")).toHaveText(text);

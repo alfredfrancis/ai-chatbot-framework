@@ -1,0 +1,48 @@
+name: Evals
+
+# Measures the real prompts and code path (backend/evals) against a real model. Offline evals run in CI's
+# backend job (tests/test_evals.py); this one needs the ACF_LLM_API_KEY secret and the ACF_LLM_PROVIDER /
+# ACF_LLM_MODEL variables, so it runs on demand, weekly, and on pull requests that touch what the model is told.
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "One suite (titles, memory, safety); empty for all"
+        required: false
+  schedule:
+    - cron: "41 3 * * 2"
+  pull_request:
+    paths: [backend/acf/agent/**, backend/acf/builtin_skills/**, backend/evals/**, .github/workflows/evals.yml]
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    env:
+      ACF_LLM_API_KEY: ${{ secrets.ACF_LLM_API_KEY }}
+      ACF_LLM_PROVIDER: ${{ vars.ACF_LLM_PROVIDER || 'anthropic' }}
+      ACF_LLM_MODEL: ${{ vars.ACF_LLM_MODEL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install
+        run: pip install -e "backend[dev]"
+      - name: Evals (real model and judge when the secret is set, else offline)
+        working-directory: backend
+        run: |
+          args="${{ inputs.suite && format('--suite {0}', inputs.suite) || '' }}"
+          if [ -n "$ACF_LLM_API_KEY" ]; then python -m evals --real --judge $args; else
+            echo "::notice::ACF_LLM_API_KEY is not set: offline evals only (fake model)"; python -m evals $args; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evals-results
+          path: backend/evals/results/
+          if-no-files-found: ignore

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { nav, openSettings, shot, signUp } from "./helpers";
 
 const greeting = /^Good (morning|afternoon|evening), Maya\.$/;

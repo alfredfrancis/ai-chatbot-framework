@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "./fixtures";
 import { expectNoAdmin, lastAssistant, nav, openAdmin, say, shot, signUp } from "./helpers";
 
 /** The main account from start-acf.sh is the server's owner. */

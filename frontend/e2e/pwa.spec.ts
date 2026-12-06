@@ -1,7 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { allowConsoleErrors, expect, test } from "./fixtures";
 import { nav, shot, signUp } from "./helpers";
 
 test("the web app installs as an app and opens offline", async ({ page, context }) => {
+  allowConsoleErrors(/net::ERR_INTERNET_DISCONNECTED/); // offline on purpose
   await signUp(page);
 
   // Installable: a valid manifest with icons, and a service worker that controls the page.

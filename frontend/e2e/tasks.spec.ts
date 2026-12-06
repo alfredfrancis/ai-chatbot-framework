@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { allowConsoleErrors, expect, test } from "./fixtures";
 import { APPS, lastAssistant, nav, openSteps, say, shot, signUp, startApp, stopApp } from "./helpers";
 
 // Every app process comes back up even when a test that stops one fails halfway.
@@ -137,6 +137,7 @@ test("a task runs on a model of its own", async ({ page }) => {
 });
 
 test("a task whose server dies mid-run shows as stopped", async ({ page }) => {
+  allowConsoleErrors(/net::ERR_CONNECTION_REFUSED/); // the server is stopped on purpose
   test.setTimeout(150_000); // with Redis the dead process's lock lasts its TTL (30 s), then recovery waits bus_ttl/2
   await signUp(page);
   await nav(page).getByRole("link", { name: "Tasks" }).click();

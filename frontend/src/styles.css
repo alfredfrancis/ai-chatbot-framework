@@ -64,6 +64,7 @@ select.input { appearance: none; padding-right: 36px; cursor: pointer;
 .kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--radius-sm);
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--text-faint); font: 500 13px/1 var(--font-sans); }
 .keys { display: inline-flex; gap: 3px; }
+.keys .kbd::after { content: attr(data-key); } /* drawn, not text: see Keys in icons.tsx */
 
 .badge { display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 8px; border-radius: var(--radius-sm);
   font-size: 13px; line-height: 18px; font-weight: 500; background: var(--bg-hover); color: var(--text-muted); white-space: nowrap; }
@@ -130,6 +131,7 @@ select.input { appearance: none; padding-right: 36px; cursor: pointer;
 .menu-head .meta { font-size: 13px; line-height: 18px; color: var(--text-muted); overflow-wrap: anywhere; }
 .menu-sep { height: 1px; margin: var(--space-1) 0; background: var(--border); }
 .menu-item .keys { margin-left: auto; }
+.avatar.initial::before { content: attr(data-initial); } /* drawn, so the button's name holds all its text */
 .avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--accent-subtle); color: var(--accent-text); display: flex; align-items: center;
   justify-content: center; font-weight: 600; font-size: 14px; flex-shrink: 0; text-transform: uppercase; }
 .me .who { font-size: 14px; color: var(--text-muted); min-width: 0; flex: 1; display: flex; flex-direction: column; }
@@ -275,6 +277,8 @@ details.tools ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; color: 
 .turn > .mark:has(+ .body > .steps:first-child) { padding-top: 12px; }
 .turn .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .answer { overflow-wrap: anywhere; }
+.answer a, .meta a { text-decoration: underline; }
+.step-agent .meta a { display: inline-flex; align-items: center; min-height: var(--space-6); }
 .answer > :first-child { margin-top: 0; }
 .answer > :last-child { margin-bottom: 0; }
 .answer p, .answer ul, .answer ol, .answer pre, .answer blockquote, .answer table { margin: 0 0 14px; }
@@ -289,7 +293,7 @@ details.tools ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; color: 
 .answer hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-6) 0; }
 .answer pre { background: var(--bg-raised); border: 1px solid var(--border); padding: 12px 14px; border-radius: var(--radius-md); overflow-x: auto; }
 .answer :not(pre) > code { background: var(--bg-hover); padding: 1px 6px; border-radius: var(--radius-sm); font-size: 15px; }
-.answer table { border-collapse: collapse; display: block; overflow-x: auto; font-size: 15px; }
+.answer table:not(.sr-only) { border-collapse: collapse; display: block; overflow-x: auto; font-size: 15px; }
 .answer th, .answer td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
 .steps { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-raised); padding: var(--space-1); font-size: 16px; line-height: 24px; }
 .step { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-md); border: 0;
@@ -946,8 +950,8 @@ ol.oui-steps { gap: var(--space-3); }
 .card.signin p { margin: 0; }
 .card.signin code { overflow-wrap: anywhere; }
 .notif-btn { position: relative; }
-.notif-count { position: absolute; top: 3px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-full);
-  background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.notif-count { position: absolute; top: 2px; right: 2px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: var(--radius-full);
+  background: var(--accent); color: var(--accent-fg); font-size: 13px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .notif-item { width: 100%; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; text-align: left; }
 .notif-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
 .notif-item.unread .title { color: var(--accent-text); }

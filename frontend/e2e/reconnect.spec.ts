@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { allowConsoleErrors, expect, test, type Page } from "./fixtures";
 import { APPS, lastAssistant, say, shot, signUp, startApp, stopApp } from "./helpers";
 
 // Every app process comes back up even when a test fails halfway, so the specs after this one still run.
@@ -10,6 +10,7 @@ const marked = (page: Page) => page.evaluate(() => (window as unknown as { kept?
 const announced = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
 test("chat survives a 15 s restart", async ({ page }) => {
+  allowConsoleErrors(/net::ERR_CONNECTION_REFUSED/); // the app is down for 15 s on purpose
   test.setTimeout(150_000);
   await signUp(page, "Rae");
   await say(page, "hello there");

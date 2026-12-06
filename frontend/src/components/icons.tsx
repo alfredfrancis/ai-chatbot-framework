@@ -72,7 +72,7 @@ export const IconMore = () => <Svg><circle cx="6" cy="12" r="1" /><circle cx="12
 export const IconTrash = () => <Svg size={18}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></Svg>;
 
 export function Keys({ keys }: { keys: string[] }) {
-  return <span className="keys">{keys.map((k) => <span key={k} className="kbd">{k}</span>)}</span>;
+  return <span className="keys" aria-hidden="true">{keys.map((k) => <span key={k} className="kbd" data-key={k} />)}</span>;
 }
 
 /** A small ring filled to `percent` (the chat's context meter). */

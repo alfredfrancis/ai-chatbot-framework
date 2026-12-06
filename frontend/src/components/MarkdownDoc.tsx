@@ -47,6 +47,7 @@ export function useFileComponents(base: string, onOpen?: (path: string) => void)
       }
       return <a {...rest} href={rawUrl(target)} target="_blank" rel="noreferrer">{children}</a>;
     },
+    table: SCROLL_TABLE,
     img: ({ node: _node, src, alt, ...rest }) => {
       const s = typeof src === "string" ? src : "";
       const target = s && !(SCHEME.test(s) && !s.startsWith("file:")) ? resolveIn(base, s) : null;
@@ -55,6 +56,9 @@ export function useFileComponents(base: string, onOpen?: (path: string) => void)
     },
   }), [base, onOpen]);
 }
+
+/** Markdown tables scroll sideways when wide (.answer table), so they take focus for keyboard scrolling. */
+export const SCROLL_TABLE: Components["table"] = ({ node: _node, ...rest }) => <table {...rest} tabIndex={0} />;
 
 /** A markdown file from Files, rendered with links and images into Files. Raw HTML in the file is left out, never run. */
 export function MarkdownDoc({ source, path, onOpen }: { source: string; path: string; onOpen?: (path: string) => void }) {

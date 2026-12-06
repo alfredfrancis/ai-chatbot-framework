@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { nav, say, shot, signUp } from "./helpers";
 
 test("sidebar keeps full-height rows with many chats, and home lines up", async ({ page }) => {

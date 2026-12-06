@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { lastAssistant, nav, say, shot, signUp } from "./helpers";
 
 test("an idle computer sleeps and wakes on the next command, files intact", async ({ page }) => {
