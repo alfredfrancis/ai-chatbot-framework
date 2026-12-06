@@ -21,10 +21,11 @@ def pep440(v: str) -> str:
 
 
 def sub(path: str, pattern: str, repl: str, count: int = 1) -> None:
+    """Replace `count` matches (0: every match, at least one); anything else is an error, before writing."""
     p = ROOT / path
     text, n = re.subn(pattern, repl, p.read_text(), count=count, flags=re.M)
-    if n != count:
-        sys.exit(f"{path}: expected {count} match(es) for {pattern!r}, found {n}")
+    if (n == 0) if count == 0 else (n != count):
+        sys.exit(f"{path}: expected {count or 'at least one'} match(es) for {pattern!r}, found {n}")
     p.write_text(text)
 
 
@@ -38,7 +39,7 @@ def main(v: str) -> None:
     data = json.loads(lock.read_text())
     data["version"] = data["packages"][""]["version"] = v
     lock.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    sub("docker-compose.yml", r"\$\{ACF_VERSION:-[^}]*\}", f"${{ACF_VERSION:-{v}}}", count=5)
+    sub("docker-compose.yml", r"\$\{ACF_VERSION:-[^}]*\}", f"${{ACF_VERSION:-{v}}}", count=0)  # every image
     sub(".env.example", r"^ACF_VERSION=.*$", f"ACF_VERSION={v}")
     sub("deploy/helm/acf/Chart.yaml", r"^version: .*$", f"version: {v}")
     sub("deploy/helm/acf/Chart.yaml", r"^appVersion: .*$", f"appVersion: {v}")
