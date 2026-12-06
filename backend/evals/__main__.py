@@ -16,6 +16,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 
@@ -128,10 +129,12 @@ async def preflight() -> str | None:
     from langchain_core.messages import HumanMessage
 
     from acf import config
-    from acf.llm import LLMConfig, friendly_error, make_model
+    from acf.llm import LLMConfig, _safety_identifier, friendly_error, make_model
 
     s = config.settings
     cfg = LLMConfig(s.llm_provider, s.llm_model, s.llm_api_key, s.llm_base_url)
+    if s.llm_provider == "kado":  # Kado refuses calls without one, as LLMConfig.for_user sets for the app's calls
+        cfg.safety_identifier = _safety_identifier(SimpleNamespace(id=0))
     try:
         await make_model(cfg).ainvoke([HumanMessage("Reply with OK.")])
     except Exception as e:  # noqa: BLE001
@@ -165,13 +168,10 @@ def main(argv: list[str] | None = None) -> int:
         model = f"{config.settings.llm_provider}:{config.settings.llm_model}"
     print(f"evals with the {model}{' + judge' if args.judge and args.real else ''}")
 
-    if args.real:
-        problem = asyncio.run(preflight())
-        if problem:
+    async def run_all() -> list[dict] | None:  # one event loop: the app's clients and the bus outlive a suite
+        if args.real and (problem := await preflight()):
             print(f"The model in ACF_LLM_* can't be reached, so nothing was measured: {problem}")
-            return 2
-
-    async def run_all() -> list[dict]:  # one event loop: the app's clients and the bus outlive a suite
+            return None
         reports = []
         for suite in suites:
             print(f"{suite['name']} ({len(suite['cases'])} cases)")
@@ -179,6 +179,8 @@ def main(argv: list[str] | None = None) -> int:
         return reports
 
     reports = asyncio.run(run_all())
+    if reports is None:
+        return 2
     out = HERE / "results"
     out.mkdir(exist_ok=True)
     path = out / f"{time.strftime('%Y%m%d-%H%M%S')}-{'real' if args.real else 'fake'}.json"
