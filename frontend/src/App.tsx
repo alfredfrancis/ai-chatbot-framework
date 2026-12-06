@@ -221,20 +221,22 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
 
   // Keyboard: ⌘K / Ctrl+K command menu, Esc closes drawer, C new chat, G then a letter to go somewhere.
+  // A pending G outlives the listener: it is added again on every navigation (navigate changes with the location),
+  // which can land between the two keys.
+  const pendingG = useRef(0);
   useEffect(() => {
-    let pendingG = 0;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setCmdOpen((o) => !o); return; }
       if (e.key === "Escape" && navOpen && !cmdOpen && !notifOpen) { e.preventDefault(); setNavOpen(false); return; }
       if (cmdOpen || typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (pendingG && Date.now() - pendingG < 1200) {
-        pendingG = 0;
+      if (pendingG.current && Date.now() - pendingG.current < 1200) {
+        pendingG.current = 0;
         const dest = go.find((g) => g.key === k);
         if (dest) { e.preventDefault(); navigate(dest.to); }
         return;
       }
-      if (k === "g") { pendingG = Date.now(); return; }
+      if (k === "g") { pendingG.current = Date.now(); return; }
       if (k === "c") { e.preventDefault(); navigate("/"); }
     };
     window.addEventListener("keydown", onKey);

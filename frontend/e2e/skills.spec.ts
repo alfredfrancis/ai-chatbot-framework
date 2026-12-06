@@ -65,10 +65,18 @@ test("typing / offers the skills, and /name makes the agent use one", async ({ p
   await box.pressSequentially("coun");
   await expect(menu.getByRole("option")).toHaveText([/^\/council-of-llms.*several models/]);
   await shot(page, "11-skill-menu");
+  // A slow device: the next frame comes after the first keys, which still go after the picked "/name ".
+  await page.evaluate(() => {
+    window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(performance.now()), 1_000);
+    window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+  });
   await box.press("Enter"); // picks the skill; the message is not sent yet
-  await expect(box).toHaveValue("/council-of-llms ");
+  await box.pressSequentially("is 91");
+  await expect(box).toHaveValue("/council-of-llms is 91");
+  await page.waitForTimeout(1_200); // past the slow frame
+  await expect(box).toHaveValue("/council-of-llms is 91");
   await expect(menu).toBeHidden();
-  await box.pressSequentially("is 91 a prime number?");
+  await box.pressSequentially(" a prime number?");
   await box.press("Enter");
   await expect(page.getByTestId("user-msg")).toHaveText("/council-of-llms is 91 a prime number?");
   await expect(lastAssistant(page)).toContainText("Council of LLMs");

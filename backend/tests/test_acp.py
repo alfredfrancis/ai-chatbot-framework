@@ -1,6 +1,7 @@
 """The Agent Client Protocol endpoint: protocol, sessions, auth and the external access token."""
 
 import asyncio
+import contextlib
 import json
 import os
 import subprocess
@@ -269,3 +270,62 @@ async def test_only_workspace_links_count_as_attachments(client, user):
         "name": "a (1).csv",
     }
     assert users[1] == {"type": "text", "text": "see\n\n[a.pdf](https://example.com/a.pdf)"}
+
+
+async def test_a_prompt_cancelled_as_its_run_is_claimed_still_runs(client, user, monkeypatch):
+    """A connection that ends cancels its requests. With Redis, claiming the chat for a run waits on the network:
+    cancelled there, the chat would be claimed by a run that never starts, and show as working (with nothing in it)
+    until the claim expires. The run starts and answers instead, as it does for a connection that ends later."""
+    from acf import bus
+    from acf.agent import loop as agent
+    from acf.db import Message, User, session_scope
+
+    b = bus.current()
+    claim, claimed = b.claim, asyncio.Event()
+
+    async def claim_over_the_network(chat_id, run_id):
+        ok = await claim(chat_id, run_id)
+        claimed.set()
+        await asyncio.sleep(0.05)  # the answer on its way back
+        return ok
+
+    monkeypatch.setattr(b, "claim", claim_over_the_network)
+    chat_id = (await client.post("/api/chats", json={})).json()["id"]
+    with session_scope() as db:
+        me = db.get(User, user["id"])
+    request = asyncio.create_task(agent.start(me, chat_id, "hello"))
+    await claimed.wait()
+    request.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await request
+
+    for _ in range(200):
+        if not await agent.running(chat_id):
+            break
+        await asyncio.sleep(0.05)
+    assert not await agent.running(chat_id)
+    with session_scope() as db:
+        replies = [m.content for m in db.query(Message).filter_by(chat_id=chat_id, role="assistant")]
+    assert replies == ["Echo: hello"]
+
+
+async def test_a_prompt_sent_just_before_the_connection_ends_is_answered(client, user):
+    """The prompt and the end of the connection arrive together: the prompt was received, so it is answered."""
+    from acf.agent import loop as agent
+    from acf.db import Message, session_scope
+
+    async with acp_connect(client) as acp:
+        sid = (await acp.request("session/new", {"cwd": "/", "mcpServers": []}))["sessionId"]
+        prompt_frame = {"sessionId": sid, "prompt": [{"type": "text", "text": "hello"}]}
+        await acp.raw(json.dumps({"jsonrpc": "2.0", "id": 99, "method": "session/prompt", "params": prompt_frame}))
+    # leaving the block ends the connection, right behind the prompt
+
+    def replies() -> list[str]:
+        with session_scope() as db:
+            return [m.content for m in db.query(Message).filter_by(chat_id=int(sid), role="assistant")]
+
+    for _ in range(200):
+        if replies() and not await agent.running(int(sid)):
+            break
+        await asyncio.sleep(0.05)
+    assert replies() == ["Echo: hello"]

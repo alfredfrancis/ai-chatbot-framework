@@ -56,6 +56,23 @@ test("the agent makes a Cockpit app; the user moves tasks and the agent reacts",
   await expect(page.locator(".topbar").getByRole("link", { name: "Apps" })).toHaveAttribute("href", "/apps");
   await shot(page, "40-app-cockpit");
 
+  // Its queries refresh every 2 s: the screen updates in place and is never dimmed (dimmed text fails AA
+  // contrast, and a flicker every 2 s is noise). Every refresh marks the screen busy; none may dim it.
+  const refreshes = await page.locator(".oui-stat").first().evaluate((stat: HTMLElement) => new Promise<string[]>((done) => {
+    const screen = stat.closest<HTMLElement>("[aria-busy]")!; // the screen's root, busy while a query fetches
+    const dim = () => { // the opacity the stat is drawn at: its own and its ancestors', up to the screen's root
+      let o = 1;
+      for (let el: HTMLElement | null = stat; el && screen.contains(el); el = el.parentElement) o *= Number(el.style.opacity || 1);
+      return String(o);
+    };
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => { if (screen.getAttribute("aria-busy") === "true") seen.push(dim()); });
+    watch.observe(screen, { attributes: true, subtree: true, attributeFilter: ["aria-busy", "style"] });
+    setTimeout(() => { watch.disconnect(); done(seen); }, 5_000);
+  }));
+  expect(refreshes.length).toBeGreaterThan(0);
+  expect(new Set(refreshes)).toEqual(new Set(["1"]));
+
   // Move with the menu (keyboard and phone), then by dragging.
   await page.getByLabel("Move Book flights").selectOption({ label: "Schedule" });
   await expect(quadrant(page, "Schedule").getByTestId("item-Book flights")).toBeVisible();
