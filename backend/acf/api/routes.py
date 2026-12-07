@@ -24,6 +24,7 @@ from acf import (
     budget,
     bus,
     config,
+    home,
     invites,
     mailer,
     mcp_presets,
@@ -1690,3 +1691,88 @@ async def admin_reset_price(model: Annotated[str, Query(min_length=1, max_length
         return await anyio.to_thread.run_sync(run)
     except admin.Refused as e:
         raise _refused(e) from e
+
+
+# ------------------------------------------------------------------ home (see acf.home)
+
+
+class HomeRefreshIn(BaseModel):
+    timezone: str = Field("UTC", max_length=64)
+
+
+class HomeSendIn(BaseModel):
+    text: str = Field(min_length=1, max_length=20_000)
+
+
+class HomeItemPatch(BaseModel):
+    status: Literal["skipped", "done", "open"]
+
+
+class HomeDismissIn(BaseModel):
+    key: str = Field(min_length=1, max_length=200)
+
+
+@router.get("/home")
+def get_home(
+    tz: Annotated[str, Query(max_length=64)] = "",
+    db: Session = Depends(get_db, scope="function"),
+    user: User = Depends(current_user),
+) -> dict:
+    return home.view(db, user, tz=tz)
+
+
+@router.post("/home/refresh")
+async def refresh_home(body: HomeRefreshIn, response: Response, user: User = Depends(current_user)) -> dict:
+    state, started = await home.trigger_refresh(user, body.timezone)
+    response.status_code = 202 if started else 200
+    return {"state": state}
+
+
+@router.post("/home/items/{item_id}/send")
+async def send_home_item(item_id: int, body: HomeSendIn, user: User = Depends(current_user)) -> dict:
+    try:
+        return await home.send_item(user, item_id, body.text)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.patch("/home/items/{item_id}")
+def patch_home_item(
+    item_id: int,
+    body: HomeItemPatch,
+    db: Session = Depends(get_db, scope="function"),
+    user: User = Depends(current_user),
+) -> dict:
+    try:
+        return home.patch_item(db, user, item_id, body.status)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/home/items/{item_id}/prepare")
+async def prepare_home_event(item_id: int, user: User = Depends(current_user)) -> dict:
+    try:
+        return await home.prepare_event(user, item_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/home/items/{item_id}/setup")
+async def setup_home_idea(item_id: int, user: User = Depends(current_user)) -> dict:
+    try:
+        return await home.setup_idea(user, item_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/home/dismiss")
+def dismiss_home_item(
+    body: HomeDismissIn,
+    db: Session = Depends(get_db, scope="function"),
+    user: User = Depends(current_user),
+) -> dict:
+    return home.dismiss(db, user, body.key)

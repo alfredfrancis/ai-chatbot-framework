@@ -387,3 +387,18 @@ async def test_reading_hits_keeps_nothing():
     for i in range(100):
         assert await b.hits(f"never-hit:{i}", window=600, add=0) == 0
     assert b._hits == {}
+
+
+@pytest.mark.parametrize("kind", ["local", "redis"])
+async def test_home_refresh_lock_holds_across_processes(kind, request):
+    """Home refresh lock (`home:<user>`) prevents two processes from running refreshes at the same time."""
+    async with contextlib.AsyncExitStack() as stack:
+        if kind == "local":
+            a = b = bus.LocalBus()
+        else:
+            a, b = await stack.enter_async_context(two_buses(request.getfixturevalue("redis_url")))
+        assert await a.lock("home:42")
+        assert not await b.lock("home:42")
+        await a.unlock("home:42")
+        assert await b.lock("home:42")
+        await b.unlock("home:42")
