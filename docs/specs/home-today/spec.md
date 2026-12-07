@@ -15,7 +15,9 @@ Desktop: a header (date, greeting, "Updated 6 min ago" + a Check now button), th
 columns. Left: **Waiting on you**. Right: **Today**, then **From your agent**. Under 800px it is one column in
 that order; the composer stays where it is today.
 
-- **Waiting on you**: messages from connected apps (email, chat) that expect a reply from the user. One row
+- **Waiting on you**: messages a person wrote to the user (email, chat) that ask them something and have no
+  reply yet. Never: no-reply or notification senders, sign-in and security alerts, share/invite/mention
+  notifications, newsletters, promotions, receipts, FYIs. Every row has a draft; one without is not shown. One row
   each: initials, sender, app and age, the subject or first line, and "Draft ready" (or "Needs a date" /
   "Needs your input" in `warning` when the draft has a gap). One row is open at a time, the first by default:
   it shows their message, who the reply goes to ("To Priya Shah, priya@northwind.com"), the draft in an editable box labelled "Your reply, drafted by your agent", one line
@@ -26,7 +28,8 @@ that order; the composer stays where it is today.
 - **From your agent**: things the app knows without a model: a task run that failed or was stopped by the
   budget (**Open** / **Sign in**), a connection that needs signing in again (**Sign in**), what a background
   review learned in the last 7 days (**Undo**), a budget notification (**View**), and at most one routine
-  the refresh suggests (**Set up**). Each row can be dismissed.
+  the refresh suggests (**Set up**). Each row can be dismissed. A connection that feeds Waiting on you or Today
+  says so there only, not here as well.
 
 ## Acceptance criteria
 
@@ -55,8 +58,13 @@ that order; the composer stays where it is today.
       or chat and your agent will draft replies here." / "Connect your calendar to see your day.") with
       **Connect an app**; the "Try one of these" suggestions stay below.
 - [x] Empty state, nothing waiting: "Nothing waiting on you." / "Nothing else on your calendar today."
-- [x] Error state: an app that failed shows one line in its section ("Couldn't check Slack. Sign in again.");
-      a failed refresh keeps the last result and says "Couldn't check your apps. Try again."
+- [x] Error state: an app that failed shows one line in its section ("Couldn't check Slack. Sign in again."),
+      once even when it feeds both sections; a failed refresh keeps the last result and says "Couldn't check
+      your apps. Try again." An app has failed only when it needs signing in, won't connect, or every read
+      of it failed; an empty inbox or calendar is not an error, and the line never shows the server's or
+      the model's words.
+- [x] Automated mail (no-reply / notification senders) and messages without a draft are never saved, whatever
+      the model returns; the refresh tells the model what it left out.
 - [x] Every item belongs to the user who owns it; no API returns another user's items.
 - [x] Keyboard: J / K move between messages, Enter opens, ⌘Enter sends from the draft box. Every control is a
       real button with a label (tests select by role and name).
@@ -93,4 +101,7 @@ that order; the composer stays where it is today.
 | Empty states (no apps / nothing waiting) and error states (app sign-in / failed refresh) | `frontend/e2e/chat.spec.ts` › "home, chat, sandbox commands and history", `frontend/e2e/home.spec.ts` › "home empty waiting, undo learned, app sign-in error, and budget paused" |
 | Per-user scoping (other user's items return 404) | `backend/tests/test_home.py::test_prepare_and_setup_create_chats_and_user_scoping` |
 | Keyboard navigation (J / K / Enter / ⌘Enter), dark, light, and 390px phone | `frontend/e2e/home.spec.ts` › "home drafts, gap editing, send, keyboard, skip, and prepare" (`02b-home-today`, `02b-home-today-light`, `02b-home-today-phone`) |
+| Automated mail and draftless messages left out; app error only when every read fails; no model "errors" | `backend/tests/test_home.py::test_refresh_leaves_out_automated_mail_and_messages_without_a_draft`, `::test_app_is_an_error_only_when_every_read_fails`, `::test_open_message_without_a_draft_is_not_shown`, `frontend/e2e/home.spec.ts` (`02c-home-app-error`) |
+| Refresh knows the user's name (signs drafts) and finds their files (listed in the request; `read` on a folder lists it) | `backend/tests/test_home.py::test_refresh_request_names_the_user_lists_files_and_reads_folders`, eval `home/uses-context-and-basis` |
+| Picks the right messages with a real model | evals `home/ignores-automated-notifications`, `every-message-has-a-draft`, `no-events-is-not-an-error` |
 | Schema migration (0016) | `backend/tests/test_migrations.py` |

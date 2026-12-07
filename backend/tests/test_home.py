@@ -544,7 +544,9 @@ async def test_native_items_dismissals_and_cleanup(client, user):
                             "kinds": ["messages"],
                             "state": "needs_auth",
                             "error": "Sign-in required",
-                        }
+                        },
+                        # An app no section shows (neither mail nor calendar): its sign-in is an agent item.
+                        {"server": "notes", "name": "Notes", "kinds": [], "state": "needs_auth", "error": None},
                     ]
                 ),
             )
@@ -553,7 +555,14 @@ async def test_native_items_dismissals_and_cleanup(client, user):
         from acf.db import User
 
         u = db.get(User, user["id"])
-        u.mcp_config = json.dumps({"mcpServers": {"slack": {"url": "https://slack.example.com/mcp"}}})
+        u.mcp_config = json.dumps(
+            {
+                "mcpServers": {
+                    "slack": {"url": "https://slack.example.com/mcp"},
+                    "notes": {"url": "https://notes.example.com/mcp"},
+                }
+            }
+        )
         db.flush()
         notif_id = notif.id
 
@@ -562,6 +571,9 @@ async def test_native_items_dismissals_and_cleanup(client, user):
     assert set(kinds) == {"task", "auth", "learned", "budget"}
     assert kinds["task"]["action_label"] == "Open"
     assert kinds["auth"]["action_label"] == "Sign in"
+    # Slack's sign-in shows once, in Waiting on you ("Couldn't check Slack. Sign in again."), not here too.
+    assert [a["server"] for a in data["agent"] if a["kind"] == "auth"] == ["notes"]
+    assert kinds["task"]["meta"] == "Scheduled task"  # no raw timestamps; the page shows the age
     assert kinds["learned"]["action_label"] == "Undo"
     assert kinds["budget"]["action_label"] == "View"
     assert data["events"] == []  # ended event filtered out
@@ -590,3 +602,118 @@ async def test_refresh_disabled_when_interval_zero(client, user, monkeypatch):
     assert r.json()["state"]["stale"] is False
     r2 = await client.post("/api/home/refresh", json={"timezone": "UTC"})
     assert r2.status_code == 200
+
+
+async def test_refresh_leaves_out_automated_mail_and_messages_without_a_draft(client, user, fake_llm_url):
+    await _connect_mail(client)
+    now = utcnow().isoformat() + "Z"
+
+    def msg(key: str, sender: str, reply_to: str, draft: str) -> dict:
+        return {"key": key, "thread": key, "server": "mail", "sender": sender, "reply_to": reply_to,
+                "subject": key, "text": "Hello", "received_at": now, "draft": draft}  # fmt: skip
+
+    payload = {
+        "messages": [
+            msg("real", "Priya Shah", "Priya Shah, priya@northwind.com", "Hi Priya, section 4 works for me."),
+            msg("alert", "Google", "no-reply@accounts.google.com", "Thanks Google."),
+            msg("share", "Dana (via Notion)", "notify@mail.notion.so", "Thanks Dana."),
+            msg("github", "GitHub", "GitHub <notifications@github.com>", "Thanks."),
+            msg("nodraft", "Tom Lee", "tom@northwind.com", "   "),
+        ],
+        # A model's note about an app is not an app failure; save_home has no `errors` any more.
+        "errors": [{"server": "mail", "error": "get_events returned no events for today"}],
+    }
+    async with httpx.AsyncClient() as c:
+        await c.post(f"{fake_llm_url}/_fake/home", json={"steps": [f"tool: save_home {json.dumps(payload)}"]})
+    await client.post("/api/home/refresh", json={"timezone": "UTC"})
+    data = await _wait_refresh(client)
+
+    assert [m["key"] for m in data["messages"]] == ["real"]
+    assert data["state"]["status"] == "ok"
+    assert [(a["state"], a["error"]) for a in data["state"]["apps"]] == [("connected", None)]
+
+    async with httpx.AsyncClient() as c:
+        reqs = (await c.get(f"{fake_llm_url}/_requests")).json()
+    results = " ".join(
+        str(b.get("content"))
+        for req in reqs
+        for m in req["body"]["messages"]
+        if isinstance(m.get("content"), list)
+        for b in m["content"]
+        if b.get("type") == "tool_result"
+    )
+    assert "Saved 1 message(s)" in results
+    assert "alert: automated sender" in results and "nodraft: no draft" in results
+
+
+async def test_app_is_an_error_only_when_every_read_fails(client, user, fake_llm_url):
+    await _connect_mail(client)
+    steps = [
+        'tool: mcp_read {"server": "mail", "tool": "get_thread", "arguments": {"thread_id": "missing"}}',
+        'tool: save_home {"messages": [], "events": []}',
+    ]
+    async with httpx.AsyncClient() as c:
+        await c.post(f"{fake_llm_url}/_fake/home", json={"steps": steps})
+    await client.post("/api/home/refresh", json={"timezone": "UTC"})
+    data = await _wait_refresh(client)
+    app = data["state"]["apps"][0]
+    assert app["state"] == "error"
+    assert app["error"] is None  # never the server's own words
+
+    # One good read: the app answered, so nothing is wrong with it (an empty calendar is not an error).
+    steps.insert(0, 'tool: mcp_read {"server": "mail", "tool": "list_events", "arguments": {}}')
+    async with httpx.AsyncClient() as c:
+        await c.post(f"{fake_llm_url}/_fake/home", json={"steps": steps})
+    await client.post("/api/home/refresh", json={"timezone": "UTC"})
+    data = await _wait_refresh(client)
+    assert data["state"]["apps"][0]["state"] == "connected"
+
+
+async def test_refresh_request_names_the_user_lists_files_and_reads_folders(client, user, fake_llm_url):
+    from acf import workspace
+
+    workspace.write_file(user["id"], "notes/q4.md", "Q4 launch target is December 18.")
+    await _connect_mail(client)
+    async with httpx.AsyncClient() as c:
+        await c.post(
+            f"{fake_llm_url}/_fake/home",
+            json={"steps": ['tool: read {"path": "notes"}', 'tool: save_home {"messages": []}']},
+        )
+    await client.post("/api/home/refresh", json={"timezone": "UTC"})
+    await _wait_refresh(client)
+    async with httpx.AsyncClient() as c:
+        reqs = (await c.get(f"{fake_llm_url}/_requests")).json()
+    body = json.dumps(reqs[-1]["body"]["messages"])
+    assert "User's name: Maya" in body  # drafts are signed with it, not "[your name]"
+    assert "Files in the user's workspace" in body and "- notes/q4.md" in body
+    assert "is a folder" not in body  # read on a folder lists it
+    assert body.count("notes/q4.md") >= 2
+
+
+async def test_open_message_without_a_draft_is_not_shown(client, user):
+    with session_scope() as db:
+        db.add(
+            HomeItem(
+                user_id=user["id"],
+                kind="message",
+                key="legacy",
+                status="open",
+                data=json.dumps({"sender": "Someone", "text": "Worth a glance", "draft": ""}),
+                sort_at=utcnow(),
+            )
+        )
+    assert (await client.get("/api/home")).json()["messages"] == []
+
+
+async def test_event_times_are_stored_in_utc(client, user, fake_llm_url):
+    await _connect_mail(client)
+    start = (utcnow() + timedelta(hours=2)).replace(microsecond=0)
+    local = (start - timedelta(hours=5)).isoformat() + "-05:00"  # the same moment, as New York writes it
+    local_end = (start - timedelta(hours=4)).isoformat() + "-05:00"
+    ev = {"key": "e1", "server": "mail", "title": "NY sync", "starts_at": local, "ends_at": local_end}
+    async with httpx.AsyncClient() as c:
+        await c.post(f"{fake_llm_url}/_fake/home", json={"steps": [f"tool: save_home {json.dumps({'events': [ev]})}"]})
+    await client.post("/api/home/refresh", json={"timezone": "America/New_York"})
+    data = await _wait_refresh(client)
+    assert data["events"][0]["starts_at"] == start.isoformat() + "Z"
+    assert data["events"][0]["ends_at"] == (start + timedelta(hours=1)).isoformat() + "Z"

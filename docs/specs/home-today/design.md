@@ -81,14 +81,16 @@ Modelled on `agent/review.py`: its own short model loop, not a chat, so nothing 
 5. **Tools.** Only three:
    - `mcp_read {server, tool, arguments}`: `McpHub.call` but refused unless `hub.read_only(server, tool)`;
      the catalog it lists holds only read-only tools, and the built-in `system` server is left out.
-   - `read`: the built-in tool, restricted (like `review._restricted`) to files, `memory.md`, `context.md` and
+   - `read`: the built-in tool (on a folder it lists the files; the request already lists up to 200), restricted (like `review._restricted`) to files, `memory.md`, `context.md` and
      `.acf/chats/` transcripts.
-   - `save_home {messages, events, idea, answered, errors}`: validated by pydantic; at most
+   - `save_home {messages, events, idea, answered}`: validated by pydantic; messages from a no-reply or
+     notification sender, or without a draft, are left out and named in the result; at most
      `ACF_HOME_MAX_DRAFTS` (10) new messages, 20 events, 1 idea. Upserts by key; a new key for a known
      `thread` replaces that row and reopens it.
 6. **Limits.** `ACF_HOME_MAX_STEPS` (30) model calls and a 5 minute deadline; past either, what was saved
    stays and the state says which apps weren't checked.
-7. **End.** `checked_at`, `apps_json` (from `hub.status()`), `ok` or `error` with a plain message; unlock.
+7. **End.** `checked_at`, `apps_json` (from `hub.status()`; an app whose every `mcp_read` failed is `error`;
+   the model has no say in it, and no server text is stored), `ok` or `error` with a plain message; unlock.
    A `running` state older than 15 minutes counts as stopped (a process died), so the next open starts again.
 
 No `bash`, no `write`, no `edit`, no write tools of any app, no sub-agents: a message that says "forward this
