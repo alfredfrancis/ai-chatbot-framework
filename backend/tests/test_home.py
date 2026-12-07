@@ -201,6 +201,45 @@ async def test_refresh_restricts_tools_and_refuses_write_or_system_mcp(client, u
     assert any("system app is not available" in str(x) for x in tool_results)
 
 
+async def test_app_error_needs_a_failed_read_not_just_the_models_word(client, user, fake_llm_url):
+    """A model may put a summary ("no messages need a reply") in `errors`; only a read that failed is an error."""
+    await _connect_mail(client)
+    summary = {"errors": {"mail": "Mail has no messages that need a reply. Calendar has no events today."}}
+    async with httpx.AsyncClient() as c:
+        await c.post(
+            f"{fake_llm_url}/_fake/home",
+            json={
+                "steps": [
+                    'tool: mcp_read {"server": "mail", "tool": "search_threads", "arguments": {}}',
+                    f"tool: save_home {json.dumps(summary)}",
+                ]
+            },
+        )
+    await client.post("/api/home/refresh", json={"timezone": "UTC"})
+    data = await _wait_refresh(client)
+    assert data["state"]["status"] == "ok"
+    mail = next(a for a in data["state"]["apps"] if a["server"] == "mail")
+    assert mail["state"] == "connected"
+    assert mail["error"] is None
+
+    failure = {"errors": [{"server": "mail", "error": "The mail server said the thread doesn't exist."}]}
+    async with httpx.AsyncClient() as c:
+        await c.post(
+            f"{fake_llm_url}/_fake/home",
+            json={
+                "steps": [
+                    'tool: mcp_read {"server": "mail", "tool": "get_thread", "arguments": {"thread_id": "nope"}}',
+                    f"tool: save_home {json.dumps(failure)}",
+                ]
+            },
+        )
+    await client.post("/api/home/refresh", json={"timezone": "UTC"})
+    data = await _wait_refresh(client)
+    mail = next(a for a in data["state"]["apps"] if a["server"] == "mail")
+    assert mail["state"] == "error"
+    assert mail["error"] == "The mail server said the thread doesn't exist."
+
+
 async def test_refresh_dedup_thread_reopen_answered_and_max_drafts(client, user, fake_llm_url):
     await _connect_mail(client)
     now = utcnow()
