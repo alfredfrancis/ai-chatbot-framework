@@ -21,6 +21,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
     event,
     false,
@@ -357,7 +358,7 @@ class UsageEvent(Base):
     org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
     user_id: Mapped[int] = mapped_column(Integer)
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    source: Mapped[str] = mapped_column(String(20))  # chat | subagent | task | review | title | compaction
+    source: Mapped[str] = mapped_column(String(20))  # chat | subagent | task | review | title | compaction | home
     chat_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     provider: Mapped[str] = mapped_column(String(64))
@@ -397,6 +398,42 @@ class ModelPrice(Base):
     cache_write_micros: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)  # a user id
+
+
+class HomeState(Base):
+    """Per-user Home refresh state, connected app summary, and dismissed native item keys."""
+
+    __tablename__ = "home_state"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), default="idle", server_default="idle")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    apps_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")
+    dismissed_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+
+
+class HomeItem(Base):
+    """Messages waiting for a reply, calendar events, and routine ideas saved by Home refresh."""
+
+    __tablename__ = "home_items"
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "key", name="uq_home_items_user_kind_key"),
+        Index("ix_home_items_user_kind_status", "user_id", "kind", "status"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # message | event | idea
+    key: Mapped[str] = mapped_column(String(200))
+    thread: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    server: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    status: Mapped[str] = mapped_column(String(16), default="open", server_default="open")
+    data: Mapped[str] = mapped_column(EncryptedText, default="{}")
+    sort_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    chat_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 _engine = None

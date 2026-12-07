@@ -37,14 +37,15 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("acf.usage")
 
-Purpose = Literal["turn", "compact", "subagent", "review", "title"]  # acf.llm.traced's, also on its span
-Source = Literal["chat", "subagent", "task", "review", "title", "compaction"]
+Purpose = Literal["turn", "compact", "subagent", "review", "title", "home"]  # acf.llm.traced's, also on its span
+Source = Literal["chat", "subagent", "task", "review", "title", "compaction", "home"]
 SOURCES: dict[Purpose, Source] = {
     "turn": "chat",  # "task" when the chat is a run of a task
     "compact": "compaction",
     "subagent": "subagent",
     "review": "review",
     "title": "title",
+    "home": "home",
 }
 
 

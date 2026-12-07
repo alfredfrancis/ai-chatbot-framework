@@ -26,14 +26,13 @@ test("sidebar keeps full-height rows with many chats, and home lines up", async 
   await expect(sidebar.getByRole("button", { name: "Search or run a command" })).toBeVisible();
   await shot(page, "sidebar-many-chats");
 
-  // Home: logo, greeting, composer and suggestions share one centre line; composer and suggestions one left edge.
+  // Home: header, composer, columns and suggestions share one left edge and right edge.
   await page.goto("/");
   const box = async (l: ReturnType<typeof page.locator>) => (await l.boundingBox())!;
-  const centre = async (l: ReturnType<typeof page.locator>) => { const b = await box(l); return Math.round(b.x + b.width / 2); };
-  const mid = await centre(page.locator(".home .composer"));
-  expect(Math.abs((await centre(page.getByRole("heading", { level: 1 }))) - mid)).toBeLessThanOrEqual(1);
-  expect(Math.abs((await centre(page.locator(".home .hero"))) - mid)).toBeLessThanOrEqual(1);
-  expect(Math.round((await box(page.locator(".home .try"))).x)).toBe(Math.round((await box(page.locator(".home .composer"))).x));
+  const left = Math.round((await box(page.locator(".home-composer .composer"))).x);
+  expect(Math.round((await box(page.locator(".home-head"))).x)).toBe(left);
+  expect(Math.round((await box(page.locator(".home-cols"))).x)).toBe(left);
+  expect(Math.round((await box(page.locator(".home-try"))).x)).toBe(left);
 });
 
 test("phone: section headers wrap instead of squeezing", async ({ browser }) => {

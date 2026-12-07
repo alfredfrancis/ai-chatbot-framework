@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from acf import acp, auth, bus, config, db, logs, sandbox, scheduler, telemetry
+from acf import acp, auth, bus, config, db, home, logs, sandbox, scheduler, telemetry
 from acf.agent import loop as agent
 from acf.api.routes import router
 
@@ -45,6 +45,7 @@ async def lifespan(app: FastAPI):
             await task
     # Scaling in or restarting: finish (or stop) this process's agents, then free its chats and locks.
     await agent.shutdown(config.settings.shutdown_grace)
+    await home.shutdown()
     await bus.current().close()
     await asyncio.to_thread(telemetry.shutdown, TELEMETRY_TIMEOUT)
 

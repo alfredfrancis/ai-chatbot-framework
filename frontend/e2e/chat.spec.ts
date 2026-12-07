@@ -3,10 +3,13 @@ import { lastAssistant, nav, openSteps, say, shot, signUp } from "./helpers";
 
 test("home, chat, sandbox commands and history", async ({ page }) => {
   await signUp(page);
-  // What the agent has, as links to where each part lives; no "0 connections".
-  const has = page.getByRole("navigation", { name: "What your agent has" });
-  await expect(has).toHaveText(/Private computer.*3 files.*11 skills.*Connect an app/);
-  await expect(has.getByRole("link", { name: "Connect an app" })).toHaveAttribute("href", "/connections");
+  // Empty state with no connected apps: both sections guide to Connections and suggestions stay below.
+  await expect(page.getByRole("heading", { name: "Waiting on you" })).toBeVisible();
+  await expect(page.getByText("Connect your email or chat and your agent will draft replies here.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  await expect(page.getByText("Connect your calendar to see your day.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Connect an app" }).first()).toHaveAttribute("href", "/connections");
+  await expect(page.getByRole("heading", { name: "Try one of these" })).toBeVisible();
   await shot(page, "02-home");
 
   await say(page, "hello there");

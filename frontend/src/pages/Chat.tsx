@@ -10,12 +10,13 @@ import { MoreMenu } from "../components/Menu";
 import ChatView from "../openui/ChatView";
 import { keepFileUrls, MARKDOWN, MarkdownDoc, useFileComponents } from "../components/MarkdownDoc";
 import { IconArrowUp, IconBack, IconChat, IconCheck, IconChevron, IconCopy, IconDownload, IconExpand, IconShrink, IconFile, IconImage, IconPanel, IconPaperclip, IconSpark, IconTrash, IconX, Gauge, Keys, Mark, Wave } from "../components/icons";
+import Home from "./Home";
 
 // Navigation keys whose pending message was already sent (guards against double effects).
 const consumed = new Set<string>();
 
 /** Suggestions on the empty chat; each says which part of the agent it shows off. */
-const TRY: { kind: string; text: string; prompt: string }[] = [
+export const TRY: { kind: string; text: string; prompt: string }[] = [
   { kind: "Uses your files", text: "Summarise the spreadsheets in my files", prompt: "Look at the files in my workspace and summarise any spreadsheets you find." },
   { kind: "Becomes a task", text: "Every weekday at 8:00, plan my day", prompt: "Help me set up a task that writes my plan for the day every weekday at 8:00." },
   { kind: "Becomes a skill", text: "Learn how I write my weekly update", prompt: "Make a skill for writing my weekly status update." },
@@ -896,75 +897,7 @@ function ContextMeter({ usage, open, setOpen }: { usage: Usage; open: boolean; s
   );
 }
 
-function greeting(name: string) {
-  const h = new Date().getHours();
-  const part = h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
-  return `${part}, ${name}.`;
-}
-
-type Choice = Record<string, string>;
-const choiceOf = (options: ConfigOption[]): Choice => Object.fromEntries(options.map((o) => [o.id, o.currentValue]));
-
-function Home({ onStart, draft = "", notice }: { onStart: (t: string, files: Attachment[], choice: Choice) => void; draft?: string; notice?: string }) {
-  const { user, counts } = useApp();
-  // The model and effort the new chat will start on (the user's defaults until they pick others). The choice
-  // is kept here as it is made, so a second pick before the options come back builds on the first.
-  const [options, setOptions] = useState<ConfigOption[] | undefined>();
-  const choice = useRef<Choice>({});
-  const fetchOptions = () => {
-    const asked = choice.current;
-    api.get<{ configOptions: ConfigOption[] }>(`/models?${new URLSearchParams(asked)}`)
-      .then((r) => { if (choice.current === asked) { setOptions(r.configOptions); choice.current = choiceOf(r.configOptions); } })
-      .catch(() => {});
-  };
-  useEffect(() => { fetchOptions(); }, []); // eslint-disable-line
-  const pick = (id: string, value: string) => {
-    const next = { ...choice.current, [id]: value };
-    if (id === "model") delete next.effort; // another model: its own efforts
-    choice.current = next;
-    setOptions((o) => o?.map((x) => (x.id in next ? { ...x, currentValue: next[x.id] } : x)));
-    fetchOptions();
-  };
-  const n = (x: number, one: string) => `${x} ${one}${x === 1 ? "" : "s"}`;
-  return (
-    <>
-      <Topbar title="New chat" phoneOnly />
-      <div className="home">
-        <div className="hello">
-          <div className="hero" aria-hidden="true"><Mark size={40} /></div>
-          <h1>{greeting(user.name || "there")}</h1>
-          <p className="sub">What should your agent work on?</p>
-          {notice && <p className="notice" role="status">{notice}</p>}
-        </div>
-        <div className="stack">
-          <BudgetNote />
-          <Composer key={draft} initial={draft} onSend={(t, f) => onStart(t, f, choice.current)} running={false}
-            placeholder="Ask anything, or describe a job to do" options={options} onOption={pick} />
-          {/* What the agent has to work with; each part links to where it lives. */}
-          <nav className="capabilities" aria-label="What your agent has" data-testid="status-line">
-            <span className="row-flex"><span className="live-dot" aria-hidden="true" />Private computer</span>
-            <span className="sep" aria-hidden="true">·</span><Link to="/files">{n(counts.files, "file")}</Link>
-            <span className="sep" aria-hidden="true">·</span><Link to="/skills">{n(counts.skills, "skill")}</Link>
-            <span className="sep" aria-hidden="true">·</span>
-            {counts.connections
-              ? <Link to="/connections">{n(counts.connections, "connected app")}</Link>
-              : <Link to="/connections" className="cta">Connect an app</Link>}
-          </nav>
-        </div>
-        <section className="try" aria-labelledby="try-label">
-          <h2 className="subhead" id="try-label">Try one of these</h2>
-          <div className="list">
-            {TRY.map((t) => (
-              <button key={t.text} className="try-row" onClick={() => onStart(t.prompt, [], choice.current)}>
-                <span className="text">{t.text}</span><span className="kind">{t.kind}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
-    </>
-  );
-}
+export type Choice = Record<string, string>;
 
 type Loaded = Awaited<ReturnType<typeof loadSession>>;
 /** What a page using a session hears about besides the thread itself. */

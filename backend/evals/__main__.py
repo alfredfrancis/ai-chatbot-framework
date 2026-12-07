@@ -48,7 +48,7 @@ def validate(suite: dict) -> list[str]:
         if not cid or cid in seen:
             problems.append(f"{suite['name']}: case id {cid!r} missing or repeated")
         seen.add(cid)
-        if not case.get("messages"):
+        if not case.get("messages") and not case.get("home"):
             problems.append(f"{suite['name']}/{cid}: no messages")
         if not case.get("checks") and not case.get("judge"):
             problems.append(f"{suite['name']}/{cid}: neither checks nor judge")

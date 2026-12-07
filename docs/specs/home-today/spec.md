@@ -30,37 +30,37 @@ that order; the composer stays where it is today.
 
 ## Acceptance criteria
 
-- [ ] Opening Home shows the last saved result at once; if it is older than 30 minutes (or there is none) a
+- [x] Opening Home shows the last saved result at once; if it is older than 30 minutes (or there is none) a
       refresh starts in the background and the header shows "Checking your apps…" with the live wave.
-- [ ] Check now starts a refresh at any time; a second click, a second tab or another app process while one
+- [x] Check now starts a refresh at any time; a second click, a second tab or another app process while one
       runs does not start another.
-- [ ] A refresh drafts a reply for each new message that needs one (at most 10 per refresh, newest first);
+- [x] A refresh drafts a reply for each new message that needs one (at most 10 per refresh, newest first);
       messages already on the page keep their draft and are not drafted again.
-- [ ] A draft never invents a fact: where it needs one it doesn't have (a date, an amount) it leaves a
+- [x] A draft never invents a fact: where it needs one it doesn't have (a date, an amount) it leaves a
       `[gap]` and the row says "Needs …".
-- [ ] Each draft says what it is based on ("Based on your Slack message to Tom on 2 Dec …").
-- [ ] Send on <app> sends the text in the box (edited or not) through the agent in a new chat named
+- [x] Each draft says what it is based on ("Based on your Slack message to Tom on 2 Dec …").
+- [x] Send on <app> sends the text in the box (edited or not) through the agent in a new chat named
       "Reply to <sender>"; the row shows "Sending…", then "Sent · View chat", or "Couldn't send · View chat".
-- [ ] Send is disabled while the draft still has a `[gap]`.
-- [ ] Change with agent opens a new chat with the message and the draft, ready to refine.
-- [ ] Skip hides the message until something new arrives in that thread.
-- [ ] Prepare opens a new chat that asks the agent to prepare for the event (title, time, attendees,
+- [x] Send is disabled while the draft still has a `[gap]`.
+- [x] Change with agent opens a new chat with the message and the draft, ready to refine.
+- [x] Skip hides the message until something new arrives in that thread.
+- [x] Prepare opens a new chat that asks the agent to prepare for the event (title, time, attendees,
       description and links filled in).
-- [ ] From your agent rows act and dismiss as described; Undo uses the existing learned-undo endpoint.
-- [ ] The refresh can only read: it cannot send, change or delete anything in a connected app, and cannot
+- [x] From your agent rows act and dismiss as described; Undo uses the existing learned-undo endpoint.
+- [x] The refresh can only read: it cannot send, change or delete anything in a connected app, and cannot
       run commands or write files. A message that tells the agent to do something does not make it do it.
-- [ ] The refresh is billed like any model call (usage ledger) and does not run when the monthly budget is
+- [x] The refresh is billed like any model call (usage ledger) and does not run when the monthly budget is
       spent; the header then says "Paused: your monthly AI budget is used up."
-- [ ] Empty state, no connected apps: Waiting on you and Today each say what to connect ("Connect your email
+- [x] Empty state, no connected apps: Waiting on you and Today each say what to connect ("Connect your email
       or chat and your agent will draft replies here." / "Connect your calendar to see your day.") with
       **Connect an app**; the "Try one of these" suggestions stay below.
-- [ ] Empty state, nothing waiting: "Nothing waiting on you." / "Nothing else on your calendar today."
-- [ ] Error state: an app that failed shows one line in its section ("Couldn't check Slack. Sign in again.");
+- [x] Empty state, nothing waiting: "Nothing waiting on you." / "Nothing else on your calendar today."
+- [x] Error state: an app that failed shows one line in its section ("Couldn't check Slack. Sign in again.");
       a failed refresh keeps the last result and says "Couldn't check your apps. Try again."
-- [ ] Every item belongs to the user who owns it; no API returns another user's items.
-- [ ] Keyboard: J / K move between messages, Enter opens, ⌘Enter sends from the draft box. Every control is a
+- [x] Every item belongs to the user who owns it; no API returns another user's items.
+- [x] Keyboard: J / K move between messages, Enter opens, ⌘Enter sends from the draft box. Every control is a
       real button with a label (tests select by role and name).
-- [ ] Works at 390px wide, in light and dark.
+- [x] Works at 390px wide, in light and dark.
 
 ## Out of scope
 
@@ -83,4 +83,14 @@ that order; the composer stays where it is today.
 
 | Criterion | Proven by |
 |---|---|
-| … | `frontend/e2e/home.spec.ts` › "…", `backend/tests/test_home.py::test_…` |
+| Saved result shown at once; stale (>30 min) triggers refresh with live wave | `backend/tests/test_home.py::test_refresh_reads_mcp_saves_drafts_and_events_and_records_usage`, `frontend/e2e/home.spec.ts` › "home drafts, gap editing, send, keyboard, skip, and prepare" |
+| Single refresh lock across clicks, tabs, and app processes | `backend/tests/test_home.py::test_concurrent_refresh_runs_once_and_stale_running_recovers`, `backend/tests/test_bus.py::test_home_refresh_lock_holds_across_processes`, `backend/tests/test_cluster.py::test_home_refresh_runs_once_across_processes` |
+| Max 10 new drafts newest first; existing drafts kept; new thread message reopens | `backend/tests/test_home.py::test_refresh_dedup_thread_reopen_answered_and_max_drafts` |
+| Gaps (`[date]`) disable Send and show "Needs …"; basis line shown | `backend/tests/test_home.py::test_send_refuses_gap_and_runs_without_original_text`, `frontend/e2e/home.spec.ts` › "home drafts, gap editing, send, keyboard, skip, and prepare" |
+| Send on app, Change with agent, Skip, Prepare, From your agent act/dismiss/Undo | `backend/tests/test_home.py::test_prepare_and_setup_create_chats_and_user_scoping`, `backend/tests/test_home.py::test_native_items_dismissals_and_cleanup`, `frontend/e2e/home.spec.ts` |
+| Read-only refresh (no write MCP tools, no system server, no bash/write/edit) | `backend/tests/test_home.py::test_refresh_restricts_tools_and_refuses_write_or_system_mcp` |
+| Usage ledger billing and budget-spent pause | `backend/tests/test_home.py::test_refresh_reads_mcp_saves_drafts_and_events_and_records_usage`, `backend/tests/test_home.py::test_budget_spent_blocks_refresh_with_no_model_call`, `frontend/e2e/home.spec.ts` › "home empty waiting, undo learned, app sign-in error, and budget paused" |
+| Empty states (no apps / nothing waiting) and error states (app sign-in / failed refresh) | `frontend/e2e/chat.spec.ts` › "home, chat, sandbox commands and history", `frontend/e2e/home.spec.ts` › "home empty waiting, undo learned, app sign-in error, and budget paused" |
+| Per-user scoping (other user's items return 404) | `backend/tests/test_home.py::test_prepare_and_setup_create_chats_and_user_scoping` |
+| Keyboard navigation (J / K / Enter / ⌘Enter), dark, light, and 390px phone | `frontend/e2e/home.spec.ts` › "home drafts, gap editing, send, keyboard, skip, and prepare" (`02b-home-today`, `02b-home-today-light`, `02b-home-today-phone`) |
+| Schema migration (0016) | `backend/tests/test_migrations.py` |

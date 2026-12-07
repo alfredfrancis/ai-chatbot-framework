@@ -220,6 +220,90 @@ export const api = {
   del: <T>(p: string, b?: unknown) => request<T>("DELETE", p, b),
 };
 
+export type HomeApp = {
+  server: string;
+  name: string;
+  kinds: ("messages" | "calendar")[];
+  state: "connected" | "needs_auth" | "error" | "disabled" | "unknown";
+  error: string | null;
+};
+export type HomeState = {
+  status: "idle" | "running" | "ok" | "error" | "blocked";
+  checked_at: string | null;
+  stale: boolean;
+  error: string;
+  apps: HomeApp[];
+};
+export type HomeMessage = {
+  id: number;
+  kind: "message";
+  key: string;
+  thread: string;
+  server: string;
+  status: "open" | "sending" | "sent" | "failed";
+  chat_id: number | null;
+  sort_at: string | null;
+  app: string;
+  sender: string;
+  reply_to: string;
+  subject: string;
+  text: string;
+  received_at: string;
+  draft: string;
+  basis: string;
+  gaps: string[];
+};
+export type HomeEvent = {
+  id: number;
+  kind: "event";
+  key: string;
+  server: string;
+  status: string;
+  chat_id: number | null;
+  sort_at: string | null;
+  app: string;
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  location: string;
+  attendees: string[];
+  description: string;
+  link: string;
+  tomorrow: boolean;
+};
+export type HomeAgentItem = {
+  key: string;
+  kind: "task" | "auth" | "learned" | "budget" | "idea";
+  title: string;
+  meta: string;
+  at: string | null;
+  action_label: string;
+  link: string;
+  status: string;
+  dismissible: boolean;
+  item_id: number | null;
+  chat_id: number | null;
+  message_id: number | null;
+  server: string | null;
+};
+export type Home = {
+  state: HomeState;
+  messages: HomeMessage[];
+  events: HomeEvent[];
+  agent: HomeAgentItem[];
+  connected: { messages: boolean; calendar: boolean } | null;
+};
+
+export const homeApi = {
+  get: (tz: string) => api.get<Home>(`/home?${new URLSearchParams({ tz })}`),
+  refresh: (timezone: string) => api.post<{ state: HomeState }>("/home/refresh", { timezone }),
+  send: (id: number, text: string) => api.post<{ chat_id: number; status: string }>(`/home/items/${id}/send`, { text }),
+  skip: (id: number) => api.patch<{ ok: boolean }>(`/home/items/${id}`, { status: "skipped" }),
+  prepare: (id: number) => api.post<{ chat_id: number }>(`/home/items/${id}/prepare`),
+  setup: (id: number) => api.post<{ chat_id: number }>(`/home/items/${id}/setup`),
+  dismiss: (key: string) => api.post<{ ok: boolean }>("/home/dismiss", { key }),
+};
+
 export async function uploadFile(path: string, file: File, field: Record<string, string> = {}) {
   const body = new FormData();
   body.append("file", file);

@@ -381,3 +381,41 @@ async def test_a_review_still_running_at_shutdown_is_stopped_and_runs_again_late
                 break
             await asyncio.sleep(0.1)
     assert review_notes(int(sid))[-1].get("review_at") == 2
+
+
+async def test_home_refresh_runs_once_across_processes(cluster, account, fake_llm_url):
+    cookie, _ = account
+    a, b = cluster
+    mail_mcp = str(Path(__file__).parent / "fakes" / "mail_mcp.py")
+    async with httpx.AsyncClient(base_url=a.url, cookies={"acf_session": cookie}, timeout=30) as ca:
+        r = await ca.put(
+            "/api/mcp/config",
+            json={"config": json.dumps({"mcpServers": {"mail": {"command": sys.executable, "args": [mail_mcp]}}})},
+        )
+        assert r.status_code == 200
+    async with httpx.AsyncClient() as c:
+        await c.delete(f"{fake_llm_url}/_requests")
+        await c.delete(f"{fake_llm_url}/_fake/home")
+        await c.post(
+            f"{fake_llm_url}/_fake/home",
+            json={"delay": 0.6, "steps": ['tool: save_home {"messages": [], "events": []}']},
+        )
+    async with (
+        httpx.AsyncClient(base_url=a.url, cookies={"acf_session": cookie}, timeout=30) as ca,
+        httpx.AsyncClient(base_url=b.url, cookies={"acf_session": cookie}, timeout=30) as cb,
+    ):
+        r1, r2 = await asyncio.gather(
+            ca.post("/api/home/refresh", json={"timezone": "UTC"}),
+            cb.post("/api/home/refresh", json={"timezone": "UTC"}),
+        )
+        assert sorted([r1.status_code, r2.status_code]) == [200, 202]
+        for _ in range(100):
+            cur = (await cb.get("/api/home")).json()
+            if cur["state"]["status"] != "running":
+                break
+            await asyncio.sleep(0.05)
+        assert cur["state"]["status"] == "ok"
+    async with httpx.AsyncClient() as c:
+        reqs = (await c.get(f"{fake_llm_url}/_requests")).json()
+        await c.delete(f"{fake_llm_url}/_fake/home")
+    assert len(reqs) == 2  # one refresh run across both processes

@@ -29,6 +29,7 @@ import httpx
 import uvicorn
 
 LLM_VARS = ("ACF_LLM_PROVIDER", "ACF_LLM_MODEL", "ACF_LLM_API_KEY", "ACF_LLM_BASE_URL")
+MAIL_MCP = str(Path(__file__).resolve().parents[1] / "tests" / "fakes" / "mail_mcp.py")
 
 
 def _serve_fake_llm() -> str:
@@ -136,6 +137,9 @@ _n = iter(range(10**6))
 
 
 async def run_case(case: dict) -> Outputs:
+    import asyncio
+    import sys
+
     from acf import workspace
     from acf.agent import review, titles
     from acf.db import Chat, session_scope
@@ -155,6 +159,31 @@ async def run_case(case: dict) -> Outputs:
             path.write_text(text)
         root = workspace.user_root(uid)
         before = _snapshot(root)
+        if case.get("home"):
+            workspace.write_file(uid, "mail_data.json", json.dumps(case["home"].get("mail_data") or {}))
+            mail_data_path = str(workspace.resolve(uid, "mail_data.json"))
+            cfg = {
+                "mcpServers": {
+                    "mail": {"command": sys.executable, "args": [MAIL_MCP], "env": {"MAIL_MCP_DATA": mail_data_path}}
+                }
+            }
+            (await client.put("/api/mcp/config", json={"config": json.dumps(cfg)})).raise_for_status()
+            tz = case["home"].get("timezone", "UTC")
+            (await client.post("/api/home/refresh", json={"timezone": tz})).raise_for_status()
+            for _ in range(600):
+                cur = (await client.get(f"/api/home?tz={tz}")).json()
+                if cur["state"]["status"] != "running":
+                    break
+                await asyncio.sleep(0.1)
+            after = _snapshot(root)
+            return Outputs(
+                {
+                    "home": json.dumps(cur, indent=2),
+                    "changed": "\n".join(sorted(p for p in after if before.get(p) != after[p])),
+                    "reply": json.dumps(cur, indent=2),
+                },
+                uid,
+            )
         chat_id = (await client.post("/api/chats", json={})).json()["id"]
         turns = []
         async with acp_connect(client) as acp:

@@ -145,6 +145,12 @@ class Settings:
     scheduler_enabled: bool = field(default_factory=lambda: _env("SCHEDULER", "true").lower() == "true")
     scheduler_interval: float = field(default_factory=lambda: float(_env("SCHEDULER_INTERVAL", "20")))
 
+    # Home refresh (background read-only scan of connected apps for waiting messages and today's calendar).
+    home_refresh_minutes: int = field(default_factory=lambda: int(_env("HOME_REFRESH_MINUTES", "30")))
+    home_model: str = field(default_factory=lambda: _env("HOME_MODEL").strip())
+    home_max_drafts: int = field(default_factory=lambda: int(_env("HOME_MAX_DRAFTS", "10")))
+    home_max_steps: int = field(default_factory=lambda: int(_env("HOME_MAX_STEPS", "30")))
+
     # Several app processes: they share run state through Redis (see acf/bus.py) and need PostgreSQL and
     # one data folder. Unset: one process keeps it in memory.
     redis_url: str = field(default_factory=lambda: _env("REDIS_URL"))

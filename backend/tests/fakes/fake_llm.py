@@ -54,6 +54,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 app = FastAPI()
 REQUESTS: list[dict[str, Any]] = []
+HOME_QUEUE: list[dict[str, Any]] = []
+NEXT_QUEUE: list[dict[str, Any]] = []
+_ACTIVE_HOME: dict[str, Any] = {}
 
 
 LEARN = ("learn:", "learn slowly:")
@@ -194,7 +197,52 @@ async def messages(request: Request):
     if isinstance(system, list):
         system = " ".join(b.get("text", "") for b in system)
     effort = (body.get("output_config") or {}).get("effort", "")
-    d = decide(last_user, tool_result, system, [t["name"] for t in body.get("tools", [])], users, body["model"], effort)
+    tool_names = [t["name"] for t in body.get("tools", [])]
+
+    if users and users[0].startswith("[Home]"):
+        step_idx = sum(1 for m in msgs if m["role"] == "assistant")
+        if step_idx == 0:
+            cur = _ACTIVE_HOME.get("cur")
+            if cur and cur.get("error") and cur.get("_left", 0) > 0:
+                script = cur
+            else:
+                script = HOME_QUEUE.pop(0) if HOME_QUEUE else {"steps": []}
+                if script.get("error") and "_left" not in script:
+                    script = {**script, "_left": int(script.get("tries", 3))}
+                _ACTIVE_HOME["cur"] = script
+        else:
+            script = _ACTIVE_HOME.get("cur") or {"steps": []}
+        if script.get("delay") and step_idx == 0:
+            await asyncio.sleep(float(script["delay"]))
+        if script.get("error"):
+            script["_left"] = max(0, int(script.get("_left", 1)) - 1)
+            code = int(script["error"])
+            return JSONResponse(
+                {"type": "error", "error": {"type": "api_error", "message": "scripted error"}}, status_code=code
+            )
+        steps = script.get("steps") or []
+        if steps:
+            if step_idx < len(steps):
+                d = decide(steps[step_idx], None, system, tool_names, users, body["model"], effort)
+            else:
+                d = {"text": f"Result: {tool_result or 'Done.'}"}
+        elif step_idx == 0:
+            d = {"calls": [("save_home", {})], "text": ""}
+        else:
+            d = {"text": "Done."}
+    else:
+        if NEXT_QUEUE and tool_result is None:
+            nxt = NEXT_QUEUE.pop(0)
+            if nxt.get("delay"):
+                await asyncio.sleep(float(nxt["delay"]))
+            if nxt.get("error"):
+                return JSONResponse(
+                    {"type": "error", "error": {"type": "api_error", "message": "scripted error"}},
+                    status_code=int(nxt["error"]),
+                )
+            if nxt.get("rule"):
+                last_user = nxt["rule"]
+        d = decide(last_user, tool_result, system, tool_names, users, body["model"], effort)
     await asyncio.sleep(d.get("delay", 0))
     content: list[dict] = [
         {"type": "thinking", "thinking": d.get("thinking", ""), "signature": "sig-" + uuid.uuid4().hex[:8]}
@@ -351,6 +399,31 @@ def requests_log():
 @app.delete("/_requests")
 def clear_requests():
     REQUESTS.clear()
+    return {"ok": True}
+
+
+@app.post("/_fake/home")
+async def push_home_script(request: Request):
+    HOME_QUEUE.append(await request.json())
+    return {"ok": True, "queued": len(HOME_QUEUE)}
+
+
+@app.delete("/_fake/home")
+def clear_home_scripts():
+    HOME_QUEUE.clear()
+    _ACTIVE_HOME.clear()
+    return {"ok": True}
+
+
+@app.post("/_fake/next")
+async def push_next_script(request: Request):
+    NEXT_QUEUE.append(await request.json())
+    return {"ok": True, "queued": len(NEXT_QUEUE)}
+
+
+@app.delete("/_fake/next")
+def clear_next_scripts():
+    NEXT_QUEUE.clear()
     return {"ok": True}
 
 
