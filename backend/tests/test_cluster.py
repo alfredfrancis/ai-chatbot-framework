@@ -387,7 +387,7 @@ async def test_home_refresh_runs_once_across_processes(cluster, account, fake_ll
     cookie, _ = account
     a, b = cluster
     mail_mcp = str(Path(__file__).parent / "fakes" / "mail_mcp.py")
-    async with httpx.AsyncClient(base_url=a.url, cookies={"acf_session": cookie}, timeout=30) as ca:
+    async with httpx.AsyncClient(base_url=a.url, headers={"cookie": cookie}, timeout=30) as ca:
         r = await ca.put(
             "/api/mcp/config",
             json={"config": json.dumps({"mcpServers": {"mail": {"command": sys.executable, "args": [mail_mcp]}}})},
@@ -401,8 +401,8 @@ async def test_home_refresh_runs_once_across_processes(cluster, account, fake_ll
             json={"delay": 0.6, "steps": ['tool: save_home {"messages": [], "events": []}']},
         )
     async with (
-        httpx.AsyncClient(base_url=a.url, cookies={"acf_session": cookie}, timeout=30) as ca,
-        httpx.AsyncClient(base_url=b.url, cookies={"acf_session": cookie}, timeout=30) as cb,
+        httpx.AsyncClient(base_url=a.url, headers={"cookie": cookie}, timeout=30) as ca,
+        httpx.AsyncClient(base_url=b.url, headers={"cookie": cookie}, timeout=30) as cb,
     ):
         r1, r2 = await asyncio.gather(
             ca.post("/api/home/refresh", json={"timezone": "UTC"}),
