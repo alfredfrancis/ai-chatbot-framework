@@ -84,6 +84,19 @@ test("home drafts, gap editing, send, keyboard, skip, and prepare", async ({ pag
         draft: "Yes, looks ready to go.",
         basis: "Based on your Slack chat on 2 Dec.",
       },
+      {
+        // Automated mail never waits on a reply: the app leaves it out even if the model saves it.
+        key: "thr-3:msg-1",
+        thread: "thr-3",
+        server: "mail",
+        app: "Mail",
+        sender: "Google",
+        reply_to: "no-reply@accounts.google.com",
+        subject: "Security alert",
+        text: "A new sign-in on Mac.",
+        received_at: new Date(now - 2 * 60_000).toISOString(),
+        draft: "Thanks.",
+      },
     ],
     events: [
       {
@@ -119,6 +132,7 @@ test("home drafts, gap editing, send, keyboard, skip, and prepare", async ({ pag
   await expect(page.getByText("Design review")).toBeVisible();
   await expect(page.getByText(/In \d+ min/)).toBeVisible();
   await expect(page.getByText("Check Q4 numbers every Monday morning")).toBeVisible();
+  await expect(page.getByText("Security alert")).toHaveCount(0);
 
   await shots(page, "02b-home-today");
 
@@ -184,7 +198,7 @@ test("home empty waiting, undo learned, app sign-in error, and budget paused", a
   await page.getByTestId("home-agent-learned").getByRole("button", { name: "Undo" }).click();
   await expect(page.getByTestId("home-agent-learned")).toHaveCount(0);
 
-  // Add an OAuth MCP server that needs sign-in -> app error in Waiting on you + auth item in From your agent
+  // Add an OAuth MCP server that needs sign-in -> one line in Waiting on you
   await nav(page).getByRole("link", { name: "Connections" }).click();
   await page.getByRole("button", { name: "Add custom connection" }).click();
   const form = page.getByRole("form", { name: "New connection" });
@@ -197,10 +211,11 @@ test("home empty waiting, undo learned, app sign-in error, and budget paused", a
   await pushHome({ steps: ['tool: save_home {"messages": [], "events": []}'] });
   await nav(page).getByRole("link", { name: "Chats" }).click();
   await page.getByRole("button", { name: "Check now" }).click();
-  await expect(page.getByText("Couldn't check Slack.")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("home-agent-auth")).toContainText("Slack needs signing in");
-  await page.getByRole("button", { name: "Dismiss Slack needs signing in" }).click();
+  // One line, in the section the app feeds, with the way out; not repeated under From your agent.
+  await expect(page.getByText("Couldn't check Slack.")).toHaveCount(1, { timeout: 15_000 });
+  await expect(page.getByRole("link", { name: "Sign in again." })).toHaveAttribute("href", "/connections");
   await expect(page.getByTestId("home-agent-auth")).toHaveCount(0);
+  await shots(page, "02c-home-app-error");
 
   // Failed refresh shows error in header
   await pushHome({ error: 500 });

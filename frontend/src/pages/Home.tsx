@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { type Attachment, type ConfigOption } from "../acp";
-import { api, homeApi, type Home as HomeData, type HomeAgentItem, type HomeEvent, type HomeMessage } from "../api";
+import { api, homeApi, type Home as HomeData, type HomeAgentItem, type HomeApp, type HomeEvent, type HomeMessage } from "../api";
 import { Topbar, useApp } from "../App";
 import { BudgetNote } from "../components/BudgetNote";
-import { IconX, Keys, Mark } from "../components/icons";
+import { IconRefresh, IconX, Keys, Mark, Wave } from "../components/icons";
 import { Composer, TRY, type Choice } from "./Chat";
 
 const GAP_RE = /\[([A-Za-z][A-Za-z0-9 _-]{1,30})\](?!\()/g;
@@ -61,7 +61,7 @@ function formatTime(iso: string) {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 function formatCountdown(ev: HomeEvent) {
@@ -174,7 +174,7 @@ export default function Home({
 
   const sendMessage = async (m: HomeMessage) => {
     const text = drafts[m.id] ?? m.draft;
-    if (findGaps(text).length > 0 || busyId === m.id) return;
+    if (findGaps(text).length > 0 || !text.trim() || busyId === m.id) return;
     setBusyId(m.id);
     setItemErrors((e) => ({ ...e, [`msg:${m.id}`]: "" }));
     try {
@@ -284,13 +284,25 @@ export default function Home({
     btns[nextIdx]?.focus();
   };
 
+  // One line per app that couldn't be checked, in the first section it feeds (an app with mail and calendar
+  // shows once, under Waiting on you).
   const appErrorsFor = (kind: "messages" | "calendar") =>
     (home?.state.apps ?? []).filter(
-      (a) => a.kinds.includes(kind) && (a.state === "needs_auth" || a.state === "error"),
+      (a) =>
+        (a.state === "needs_auth" || a.state === "error") &&
+        (kind === "messages" ? a.kinds.includes("messages") : a.kinds.includes("calendar") && !a.kinds.includes("messages")),
     );
+
+  const appErrorLine = (a: HomeApp) => (
+    <p key={a.server} className="home-note warn" role="status">
+      Couldn't check {a.name}.{" "}
+      {a.state === "needs_auth" ? <Link to="/connections">Sign in again.</Link> : "Try again in a minute."}
+    </p>
+  );
 
   const openMsgCount = home?.messages.filter((m) => m.status === "open").length ?? 0;
   const noAppsConnected = !!home && home.connected !== null && !home.connected.messages && !home.connected.calendar;
+  const loading = home === null || home.connected === null;
 
   return (
     <>
@@ -299,16 +311,13 @@ export default function Home({
         <div className="page-inner wide home-inner">
           <header className="home-head">
             <div className="home-title-group">
-              <div className="home-date">{formatDateHeading()}</div>
-              <div className="home-greeting">
-                <Mark size={34} live={!!isRunning} />
-                <h1>{greeting(user.name || "there")}</h1>
-              </div>
+              <p className="home-date">{formatDateHeading()}</p>
+              <h1>{greeting(user.name || "there")}</h1>
             </div>
             <div className="home-status">
               <span className="home-status-text" role="status">
                 {isRunning ? (
-                  "Checking your apps…"
+                  <><Wave label="Working" />Checking your apps…</>
                 ) : home?.state.status === "blocked" ? (
                   <span className="home-status-warn">Paused: your monthly AI budget is used up.</span>
                 ) : home?.state.status === "error" ? (
@@ -319,8 +328,8 @@ export default function Home({
                   ""
                 )}
               </span>
-              <button type="button" className="btn sm" onClick={checkNow} disabled={!!isRunning}>
-                Check now
+              <button type="button" className="btn ghost icon" aria-label="Check now" title="Check now" onClick={checkNow} disabled={!!isRunning}>
+                <IconRefresh />
               </button>
             </div>
           </header>
@@ -341,246 +350,178 @@ export default function Home({
           </div>
 
           <div className="home-cols">
-            <section className="home-section" ref={waitingRef} aria-labelledby="waiting-heading" onKeyDown={onWaitingKeyDown}>
-              <div className="home-section-head">
-                <h2 className="subhead" id="waiting-heading">
-                  Waiting on you{openMsgCount > 0 && <span className="n">{openMsgCount}</span>}
-                </h2>
-              </div>
+            <section className="home-section home-waiting" ref={waitingRef} aria-labelledby="waiting-heading" onKeyDown={onWaitingKeyDown}>
+              <h2 className="home-h2" id="waiting-heading">
+                Waiting on you
+                {openMsgCount > 0 && <span className="n"> · {openMsgCount} {openMsgCount === 1 ? "reply" : "replies"} drafted</span>}
+              </h2>
 
-              {appErrorsFor("messages").map((a) => (
-                <p key={a.server} className="home-app-err" role="status">
-                  {a.state === "needs_auth" ? (
-                    <>Couldn't check {a.name}. <Link to="/connections">Sign in again.</Link></>
-                  ) : (
-                    <>Couldn't check {a.name}.{a.error ? ` ${a.error}` : ""}</>
-                  )}
+              {appErrorsFor("messages").map(appErrorLine)}
+
+              {loading ? (
+                <div className="home-skeleton" aria-hidden="true"><div /><div /></div>
+              ) : !home.connected!.messages ? (
+                <p className="home-note">
+                  Connect your email or chat and your agent will draft replies here. <Link to="/connections">Connect an app</Link>
                 </p>
-              ))}
-
-              {home === null || home.connected === null ? (
-                <div className="list home-skeleton" aria-hidden="true">
-                  <div className="home-skel-row" />
-                  <div className="home-skel-row" />
-                </div>
-              ) : !home.connected.messages ? (
-                <div className="list home-empty-box">
-                  <p>Connect your email or chat and your agent will draft replies here.</p>
-                  <Link className="btn sm" to="/connections">Connect an app</Link>
-                </div>
               ) : home.messages.length === 0 ? (
-                <div className="list home-empty-box">
-                  <p>Nothing waiting on you.</p>
-                </div>
+                <p className="home-note">Nothing waiting on you.</p>
               ) : (
-                <div className="list home-messages">
-                  {home.messages.map((m) => {
-                    const isOpen = m.status === "open" && openId === m.id;
-                    const draftVal = drafts[m.id] ?? m.draft;
-                    const gap = m.status === "open" ? gapLabel(m.gaps, draftVal) : null;
-                    const hasGap = findGaps(draftVal).length > 0;
-                    const age = formatAge(m.received_at || m.sort_at);
-                    const err = itemErrors[`msg:${m.id}`];
+                home.messages.map((m) => {
+                  const isOpen = m.status === "open" && openId === m.id;
+                  const draftVal = drafts[m.id] ?? m.draft;
+                  const gap = m.status === "open" ? gapLabel(m.gaps, draftVal) : null;
+                  const blocked = findGaps(draftVal).length > 0 || !draftVal.trim();
+                  const age = formatAge(m.received_at || m.sort_at);
+                  const err = itemErrors[`msg:${m.id}`];
 
-                    return (
-                      <div key={m.id} className={`home-msg${isOpen ? " open" : ""}`} data-testid={`home-msg-${m.id}`}>
-                        <div className="lrow home-msg-row">
-                          <button
-                            type="button"
-                            className="home-msg-toggle"
-                            aria-expanded={isOpen}
-                            disabled={m.status !== "open"}
-                            onClick={() => {
-                              if (m.status === "open") setOpenId((cur) => (cur === m.id ? null : m.id));
-                            }}
-                          >
-                            <span className="avatar" aria-hidden="true">{initials(m.sender)}</span>
-                            <span className="grow">
-                              <span className="home-msg-top">
-                                <span className="title">{m.sender}</span>
-                                <span className="home-msg-meta">{m.app}{age ? ` · ${age}` : ""}</span>
-                              </span>
-                              <span className="meta home-msg-subject">{m.subject || m.text.split("\n")[0]}</span>
+                  return (
+                    <div key={m.id} className={`home-msg${isOpen ? " open" : ""}`} data-testid={`home-msg-${m.id}`}>
+                      <div className="home-msg-row">
+                        <button
+                          type="button"
+                          className="home-msg-toggle"
+                          aria-expanded={isOpen}
+                          disabled={m.status !== "open"}
+                          onClick={() => {
+                            if (m.status === "open") setOpenId((cur) => (cur === m.id ? null : m.id));
+                          }}
+                        >
+                          <span className="home-initials" aria-hidden="true">{initials(m.sender)}</span>
+                          <span className="grow">
+                            <span className="home-cut">
+                              <span className="home-sender">{m.sender}</span>
+                              <span className="home-faint"> · {m.app}{age ? ` · ${age}` : ""}</span>
                             </span>
-                            <span className="side">
-                              {m.status === "sending" && (
-                                <span className="badge live"><span className="live-dot" aria-hidden="true" />Sending…</span>
-                              )}
-                              {m.status === "sent" && <span className="badge success">Sent</span>}
-                              {m.status === "failed" && <span className="badge danger">Couldn't send</span>}
-                              {m.status === "open" && (
-                                gap
-                                  ? <span className="badge warning">{gap}</span>
-                                  : <span className="badge success">Draft ready</span>
-                              )}
-                            </span>
-                          </button>
-                          {(m.status === "sent" || m.status === "failed") && m.chat_id && (
-                            <Link className="home-chat-link" to={`/c/${m.chat_id}`}>View chat</Link>
-                          )}
-                        </div>
-
-                        {isOpen && (
-                          <div className="home-msg-body">
-                            {m.text && <blockquote className="home-quote">{m.text}</blockquote>}
-                            <div className="home-to">To {m.reply_to || m.sender}</div>
-                            <div className="field">
-                              <label htmlFor={`draft-${m.id}`}>Your reply, drafted by your agent</label>
-                              <textarea
-                                id={`draft-${m.id}`}
-                                className="input home-draft"
-                                rows={4}
-                                value={draftVal}
-                                onChange={(e) => setDrafts((d) => ({ ...d, [m.id]: e.target.value }))}
-                                onKeyDown={(e) => {
-                                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                                    e.preventDefault();
-                                    sendMessage(m);
-                                  }
-                                }}
-                              />
-                            </div>
-                            {m.basis && <p className="hint home-basis">{m.basis}</p>}
-                            {err && <div className="banner" role="alert">{err}</div>}
-                            <div className="home-msg-actions">
-                              <button
-                                type="button"
-                                className="btn primary"
-                                disabled={hasGap || busyId === m.id}
-                                onClick={() => sendMessage(m)}
-                              >
-                                Send on {m.app}
-                                <Keys keys={["⌘", "↵"]} />
-                              </button>
-                              <button type="button" className="btn" onClick={() => changeWithAgent(m)}>
-                                Change with agent
-                              </button>
-                              <button
-                                type="button"
-                                className="btn ghost"
-                                disabled={busyId === m.id}
-                                onClick={() => skipMessage(m)}
-                              >
-                                Skip
-                              </button>
-                            </div>
-                          </div>
+                            <span className="home-cut home-subject">{m.subject || m.text.split("\n")[0]}</span>
+                          </span>
+                          <span className={`home-state${gap ? " warn" : m.status === "open" ? " ready" : ""}${m.status === "failed" ? " err" : ""}${m.status === "sending" ? " live" : ""}`}>
+                            {m.status === "sending" ? <><span className="live-dot" aria-hidden="true" />Sending…</>
+                              : m.status === "sent" ? "Sent"
+                              : m.status === "failed" ? "Couldn't send"
+                              : gap ?? "Draft ready"}
+                          </span>
+                        </button>
+                        {(m.status === "sent" || m.status === "failed") && m.chat_id && (
+                          <Link className="home-link" to={`/c/${m.chat_id}`}>View chat</Link>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
+
+                      {isOpen && (
+                        <div className="home-msg-body">
+                          {m.text && <p className="home-their">{m.text}</p>}
+                          <p className="home-faint home-to">To {m.reply_to || m.sender}</p>
+                          <div className="home-draft">
+                            <label htmlFor={`draft-${m.id}`}><Mark size={16} />Your reply, drafted by your agent</label>
+                            <textarea
+                              id={`draft-${m.id}`}
+                              rows={3}
+                              value={draftVal}
+                              onChange={(e) => setDrafts((d) => ({ ...d, [m.id]: e.target.value }))}
+                              onKeyDown={(e) => {
+                                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                                  e.preventDefault();
+                                  sendMessage(m);
+                                }
+                              }}
+                            />
+                          </div>
+                          {m.basis && <p className="home-faint home-basis">{m.basis}</p>}
+                          {err && <div className="banner" role="alert">{err}</div>}
+                          <div className="home-msg-actions">
+                            <button type="button" className="btn primary" disabled={blocked || busyId === m.id} onClick={() => sendMessage(m)}>
+                              Send on {m.app}
+                              <Keys keys={["⌘", "↵"]} />
+                            </button>
+                            <button type="button" className="btn" onClick={() => changeWithAgent(m)}>Change with agent</button>
+                            <button type="button" className="btn ghost" disabled={busyId === m.id} onClick={() => skipMessage(m)}>Skip</button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </section>
 
             <div className="home-col-right">
               <section className="home-section" aria-labelledby="today-heading">
-                <div className="home-section-head">
-                  <h2 className="subhead" id="today-heading">Today</h2>
-                </div>
+                <h2 className="home-h2" id="today-heading">Today</h2>
 
-                {appErrorsFor("calendar").map((a) => (
-                  <p key={a.server} className="home-app-err" role="status">
-                    {a.state === "needs_auth" ? (
-                      <>Couldn't check {a.name}. <Link to="/connections">Sign in again.</Link></>
-                    ) : (
-                      <>Couldn't check {a.name}.{a.error ? ` ${a.error}` : ""}</>
-                    )}
+                {appErrorsFor("calendar").map(appErrorLine)}
+
+                {loading ? (
+                  <div className="home-skeleton" aria-hidden="true"><div /><div /></div>
+                ) : !home.connected!.calendar ? (
+                  <p className="home-note">
+                    Connect your calendar to see your day. <Link to="/connections">Connect an app</Link>
                   </p>
-                ))}
-
-                {home === null || home.connected === null ? (
-                  <div className="list home-skeleton" aria-hidden="true">
-                    <div className="home-skel-row" />
-                    <div className="home-skel-row" />
-                  </div>
-                ) : !home.connected.calendar ? (
-                  <div className="list home-empty-box">
-                    <p>Connect your calendar to see your day.</p>
-                    <Link className="btn sm" to="/connections">Connect an app</Link>
-                  </div>
                 ) : home.events.length === 0 ? (
-                  <div className="list home-empty-box">
-                    <p>Nothing else on your calendar today.</p>
-                  </div>
+                  <p className="home-note">Nothing else on your calendar today.</p>
                 ) : (
-                  <div className="list home-events">
-                    {home.events.map((ev, idx) => {
-                      const isNext = idx === 0;
-                      const range = ev.ends_at
-                        ? `${formatTime(ev.starts_at)} – ${formatTime(ev.ends_at)}`
-                        : formatTime(ev.starts_at);
-                      const details = [range, ev.location, ev.attendees.length ? `${ev.attendees.length} attending` : ""]
-                        .filter(Boolean)
-                        .join(" · ");
-                      return (
-                        <div key={ev.id} className="lrow home-event-row" data-testid={`home-event-${ev.id}`}>
-                          <div className="grow">
-                            {isNext && (
-                              <span className="home-event-next">
-                                <span className="live-dot" aria-hidden="true" />
-                                {formatCountdown(ev)}
-                              </span>
-                            )}
-                            {!isNext && ev.tomorrow && (
-                              <span className="home-event-tomorrow">Tomorrow</span>
-                            )}
-                            <span className="title">{ev.title}</span>
-                            {details && <span className="meta">{details}</span>}
-                          </div>
-                          <div className="side">
-                            <button
-                              type="button"
-                              className="btn sm"
-                              disabled={busyId === ev.id}
-                              onClick={() => prepareEvent(ev)}
-                            >
-                              Prepare
-                            </button>
-                          </div>
+                  home.events.map((ev, idx) => {
+                    const isNext = idx === 0;
+                    const where = ev.location;
+                    return (
+                      <div key={ev.id} className={`home-row home-event${isNext ? " next" : ""}`} data-testid={`home-event-${ev.id}`}>
+                        <span className="home-time">{formatTime(ev.starts_at)}</span>
+                        <div className="grow">
+                          <span className="home-cut">{ev.title}</span>
+                          {isNext ? (
+                            <span className="home-next">
+                              <span className="live-dot" aria-hidden="true" />
+                              {formatCountdown(ev)}{where ? ` · ${where}` : ""}
+                            </span>
+                          ) : ev.tomorrow ? (
+                            <span className="home-faint">Tomorrow{where ? ` · ${where}` : ""}</span>
+                          ) : null}
                         </div>
-                      );
-                    })}
-                  </div>
+                        <button
+                          type="button"
+                          className={isNext ? "btn" : "home-action"}
+                          aria-label={isNext ? "Prepare" : `Prepare for ${ev.title}`}
+                          disabled={busyId === ev.id}
+                          onClick={() => prepareEvent(ev)}
+                        >
+                          Prepare
+                        </button>
+                      </div>
+                    );
+                  })
                 )}
               </section>
 
               {home && home.agent.length > 0 && (
                 <section className="home-section" aria-labelledby="agent-heading">
-                  <div className="home-section-head">
-                    <h2 className="subhead" id="agent-heading">
-                      From your agent<span className="n">{home.agent.length}</span>
-                    </h2>
-                  </div>
-                  <div className="list home-agent">
-                    {home.agent.map((item) => {
-                      const err = itemErrors[item.key];
-                      return (
-                        <div key={item.key} className="lrow home-agent-row" data-testid={`home-agent-${item.kind}`}>
-                          <div className="grow">
-                            <span className="title">{item.title}</span>
-                            {item.meta && <span className="meta">{item.meta}</span>}
-                            {err && <span className="error-text" role="alert">{err}</span>}
-                          </div>
-                          <div className="side">
-                            <button type="button" className="btn sm" onClick={() => actOnAgentItem(item)}>
-                              {item.action_label}
-                            </button>
-                            {item.dismissible && (
-                              <button
-                                type="button"
-                                className="btn ghost sm icon"
-                                aria-label={`Dismiss ${item.title}`}
-                                onClick={() => dismissAgentItem(item)}
-                              >
-                                <IconX />
-                              </button>
-                            )}
-                          </div>
+                  <h2 className="home-h2" id="agent-heading">From your agent</h2>
+                  {home.agent.map((item) => {
+                    const err = itemErrors[item.key];
+                    const age = item.at ? formatAge(item.at) : "";
+                    const meta = [item.meta, age].filter(Boolean).join(" · ");
+                    return (
+                      <div key={item.key} className="home-row home-agent" data-testid={`home-agent-${item.kind}`}>
+                        <span className={`home-dot${item.status === "failed" || item.status === "blocked" ? " err" : ""}`} aria-hidden="true" />
+                        <div className="grow">
+                          <span>{item.title}</span>
+                          {meta && <span className="home-faint">{meta}</span>}
+                          {err && <span className="error-text" role="alert">{err}</span>}
                         </div>
-                      );
-                    })}
-                  </div>
+                        <button type="button" className="home-action" onClick={() => actOnAgentItem(item)}>
+                          {item.action_label}
+                        </button>
+                        {item.dismissible && (
+                          <button
+                            type="button"
+                            className="btn ghost icon home-dismiss"
+                            aria-label={`Dismiss ${item.title}`}
+                            onClick={() => dismissAgentItem(item)}
+                          >
+                            <IconX />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </section>
               )}
             </div>
@@ -588,7 +529,7 @@ export default function Home({
 
           {noAppsConnected && (
             <section className="try home-try" aria-labelledby="try-label">
-              <h2 className="subhead" id="try-label">Try one of these</h2>
+              <h2 className="home-h2" id="try-label">Try one of these</h2>
               <div className="list">
                 {TRY.map((t) => (
                   <button key={t.text} type="button" className="try-row" onClick={() => onStart(t.prompt, [], choice.current)}>

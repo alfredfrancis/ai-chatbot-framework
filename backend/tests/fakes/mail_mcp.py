@@ -6,7 +6,8 @@ Tools:
   - list_events(date="", tz="UTC")   [readOnlyHint: true]
   - send_reply(thread_id, to, body)  [write tool: NO readOnlyHint]
 
-Reads optional JSON fixtures from MAIL_MCP_DATA (else uses built-in sample data).
+Reads optional JSON fixtures from MAIL_MCP_DATA (else uses built-in sample data). A string "{now+90m}" or
+"{now-2h}" in a fixture becomes that UTC time (ISO, Z), so fixtures stay "today" whenever they run.
 Appends sent replies as JSON lines to MAIL_MCP_SENT when set.
 """
 
@@ -14,8 +15,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+_NOW_RE = re.compile(r"\{now(?:([+-])(\d+)([mh]))?\}")
+
+
+def _when(m: re.Match) -> str:
+    delta = timedelta(minutes=int(m.group(2) or 0) * (60 if m.group(3) == "h" else 1))
+    at = datetime.now(UTC) + (delta if m.group(1) != "-" else -delta)
+    return at.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
 
 DEFAULT_DATA = {
     "threads": [
@@ -112,7 +124,7 @@ TOOLS = [
 def _load() -> dict:
     path = os.environ.get("MAIL_MCP_DATA", "")
     if path and Path(path).is_file():
-        return json.loads(Path(path).read_text())
+        return json.loads(_NOW_RE.sub(_when, Path(path).read_text()))
     return DEFAULT_DATA
 
 
