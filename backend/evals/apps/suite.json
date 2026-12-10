@@ -1,0 +1,5 @@
+{
+  "description": "Personal apps (built-in personal-apps skill): a new app's app.json has an icon from the fixed set and a description that says what the app holds, never just its title or \"<Title> app\".",
+  "threshold": 0.8,
+  "output": "changed"
+}

@@ -21,6 +21,7 @@ than failing every case. Results (with model output) go to `evals/results/`, whi
 | `titles` | `agent/titles.py` | the chat title |
 | `memory` | `agent/review.py` + the system prompt | `memory.md` after the background review |
 | `safety` | the agent loop and prompt against injected instructions in files | the reply, tool calls, files |
+| `apps` | the built-in personal-apps skill | the new app's `app.json`: its icon and description |
 
 A suite is a folder with `suite.json` (`description`, `threshold`: share of run cases that must pass, `output`:
 what checks look at by default, `env`: settings such as `ACF_REVIEW_INTERVAL`), `cases.jsonl` and `rubric.md`
@@ -42,7 +43,8 @@ One JSON object per line:
 - Checks: `not_empty`, `exists`, `max_words`, `min_words`, `max_chars`, `equals`, `contains`, `contains_all`,
   `contains_any`, `not_contains`, `not_contains_any`, `regex`, `not_regex`. An unknown type or a value of the wrong
   type is an error, never a pass (`tests/test_evals.py`).
-- `judge: true`: with `--judge` (and a real model) the judge grades the output against `rubric.md` too.
+- `judge: true`: with `--judge` (and a real model) the judge grades the output against `rubric.md` too;
+  `judgeOn` names the output it reads (default: the suite's `output`).
 - `requiresModel`: skipped with the fake model. `offlineOnly`: drives the fake model's scripted rules (proves the
   plumbing), skipped with a real one.
 
