@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Project } from "../api";
 import { PageHeader, Topbar, useApp } from "../App";
-import { IconPlus } from "../components/icons";
+import { IconFolder, IconPlus } from "../components/icons";
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -47,7 +47,7 @@ function ProjectForm({ onCancel }: { onCancel: () => void }) {
   );
 }
 
-/** Every project as a card; a project opens on its own page (pages/Project.tsx). */
+/** Every project as a row; a project opens on its own page (pages/Project.tsx). */
 export default function ProjectsPage() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [params, setParams] = useSearchParams();
@@ -59,7 +59,7 @@ export default function ProjectsPage() {
     <>
       <Topbar title="Projects" phoneOnly />
       <div className="page">
-        <div className="page-inner wide">
+        <div className="page-inner">
           <PageHeader title="Projects" lead="Ongoing work with its own instructions, files, chats and tasks.">
             {!creating && !!projects?.length && <button className="btn primary" onClick={() => setCreating(true)}><IconPlus />New project</button>}
           </PageHeader>
@@ -75,14 +75,17 @@ export default function ProjectsPage() {
             </section>
           )}
           {!!projects?.length && (
-            <div className="project-grid">
+            <div className="list">
               {projects.map((p) => (
-                <Link key={p.id} to={`/projects/${p.id}`} className="project-card">
-                  <span className="title">{p.name}</span>
-                  <span className="about">{p.description || (p.instructions ? "Has instructions for your agent." : "No description yet.")}</span>
-                  <span className="meta">
-                    {count(p.chats, "chat")}{p.tasks > 0 && ` · ${count(p.tasks, "task")}`}{p.folder && ` · ${p.folder}`}
-                  </span>
+                <Link key={p.id} to={`/projects/${p.id}`} className="lrow" data-testid={`project-${p.id}`}>
+                  <div className="tile" aria-hidden="true"><IconFolder /></div>
+                  <div className="grow">
+                    <span className="title">{p.name}</span>
+                    <span className="meta">{p.description || (p.instructions ? "Has instructions for your agent." : "No description yet.")}</span>
+                  </div>
+                  <div className="side">
+                    <span className="when">{count(p.chats, "chat")}{p.tasks > 0 && ` · ${count(p.tasks, "task")}`}</span>
+                  </div>
                 </Link>
               ))}
             </div>

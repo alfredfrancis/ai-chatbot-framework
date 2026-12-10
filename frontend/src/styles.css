@@ -212,13 +212,6 @@ details.tools summary::-webkit-details-marker { display: none; }
 details.tools ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; color: var(--text-muted); }
 
 /* ---------- projects ---------- */
-.project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--space-4); }
-.project-card { display: flex; flex-direction: column; gap: var(--space-2); min-height: 148px; padding: var(--space-6); border: 1px solid var(--border);
-  border-radius: var(--radius-lg); background: var(--bg-raised); color: var(--text); transition: border-color 0.16s, background 0.16s, box-shadow 0.16s; }
-.project-card:hover { border-color: var(--border-strong); background: var(--bg-hover); box-shadow: var(--shadow-card); text-decoration: none; }
-.project-card .title { font-size: 17px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
-.project-card .about { flex: 1; font-size: 14px; line-height: 20px; color: var(--text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
-.project-card .meta { font-size: 13px; line-height: 18px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-inner.project { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--space-8); align-items: start; }
 .project-main, .project-side { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
 .project-main .composer { max-width: none; }

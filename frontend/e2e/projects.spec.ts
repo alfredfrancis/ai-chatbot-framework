@@ -54,9 +54,19 @@ test("create a project with instructions and a folder, and chat in it", async ({
   await expect(page.getByRole("list", { name: "Files" })).toContainText("plan.md");
 
   await nav(page).getByRole("link", { name: "Projects" }).click();
-  const card = page.getByRole("link", { name: /Website relaunch/ });
-  await expect(card).toContainText("1 chat");
+  // Projects are a list like Apps: a row per project, the whole row a link.
+  const list = page.locator(".list");
+  const row = list.getByRole("link", { name: /Website relaunch/ });
+  await expect(row).toContainText("1 chat");
+  await expect(row.locator(".tile svg")).toBeVisible();
+  await expect(row).toHaveAttribute("href", /\/projects\/\d+$/);
   await shot(page, "32-projects");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot(page, "32-projects-phone");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Website relaunch", level: 1 })).toBeVisible();
 
   // a chat outside the project knows nothing of it
   await nav(page).getByRole("link", { name: "New chat" }).click();
