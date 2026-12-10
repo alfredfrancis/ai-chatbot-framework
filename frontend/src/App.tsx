@@ -4,7 +4,7 @@ import { acp } from "./acp";
 import { api, ApiError, atLeast, type AppNotification, type AppSummary, type Budget, type ChatSummary, type Project, type User } from "./api";
 import { Dialog } from "./components/Dialog";
 import {
-  IconApp, IconBell, IconChat, IconChevron, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPeople, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
+  AppIcon, IconApp, IconBell, IconChat, IconChevron, IconClock, IconDrawer, IconGear, IconLogout, IconMenu, IconMore, IconPeople, IconPlug, IconPlus, IconProject, IconSearch, IconSpark, Keys, Lockup,
 } from "./components/icons";
 import AppPage from "./pages/AppView";
 import AppsPage, { CREATE_APP_PROMPT } from "./pages/Apps";
@@ -255,7 +255,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     ...go.map((g) => ({ id: `go-${g.key}`, group: "Go to", label: g.label, icon: g.icon, keys: ["G", g.key.toUpperCase()], run: () => navigate(g.to) })),
     { id: "create-app", group: "Actions", label: "Create an app", icon: <IconApp />, run: () => navigate("/", { state: { draft: CREATE_APP_PROMPT } }) },
     { id: "all-apps", group: "Your apps", label: "See all apps", icon: <IconApp />, run: () => navigate("/apps") },
-    ...apps.map((a) => ({ id: `app-${a.id}`, group: "Your apps", label: a.title, icon: <IconApp />, run: () => navigate(`/apps/${a.id}`) })),
+    ...apps.map((a) => ({ id: `app-${a.id}`, group: "Your apps", label: a.title, icon: <AppIcon name={a.icon} />, run: () => navigate(`/apps/${a.id}`) })),
     ...projects.map((p) => ({ id: `project-${p.id}`, group: "Projects", label: p.name, icon: <IconProject />, run: () => navigate(`/projects/${p.id}`) })),
     ...chats.slice(0, 8).map((c) => ({ id: `chat-${c.id}`, group: "Recent chats", label: c.title, icon: <IconChat />, run: () => navigate(`/c/${c.id}`) })),
   ];
@@ -294,7 +294,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
               <div className="section-label" id="apps-nav-label">Your apps</div>
               {apps.slice(0, 3).map((a) => (
                 <NavLink key={a.id} to={`/apps/${a.id}`} title={a.description || a.title} className={({ isActive }) => `nav${isActive ? " active" : ""}`}>
-                  <IconApp /><span className="nav-label">{a.title}</span>
+                  <AppIcon name={a.icon} /><span className="nav-label">{a.title}</span>
                 </NavLink>
               ))}
               <NavLink to="/apps" end className={({ isActive }) => `nav${isActive ? " active" : ""}`}>

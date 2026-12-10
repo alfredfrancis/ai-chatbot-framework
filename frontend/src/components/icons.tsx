@@ -68,6 +68,23 @@ export const IconRefresh = () => <Svg><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-
 export const IconX = () => <Svg size={16}><path d="M6 6l12 12M18 6 6 18" /></Svg>;
 export const IconMenu = () => <Svg><path d="M4 7h16M4 12h16M4 17h16" /></Svg>;
 export const IconApp = () => <Svg><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></Svg>;
+/** The glyphs an app's app.json may name as its `icon` (backend/acf/apps.py, ICONS); anything else gets IconApp. */
+const APP_ICONS: Record<string, ReactNode> = {
+  gauge: <><path d="M4 17a8 8 0 1 1 16 0" /><path d="M12 17l4-5" /></>,
+  wallet: <><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H17v4" /><path d="M4 7.5V18a2 2 0 0 0 2 2h14V9H6.5A2.5 2.5 0 0 1 4 7.5z" /><path d="M16 14.5h.01" /></>,
+  book: <><path d="M12 6.5C10.5 5 8 4.5 4 4.5v14c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-14c-4 0-6.5.5-8 2z" /><path d="M12 6.5v14" /></>,
+  activity: <path d="M3 12h4l3-7 4 14 3-7h4" />,
+  list: <><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></>,
+  calendar: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v4M16 3v4" /></>,
+  chart: <path d="M4 20h16M7 16v-5M12 16V6M17 16V9" />,
+  check: <><circle cx="12" cy="12" r="8" /><path d="M8.5 12.5l2.5 2.5 4.5-5" /></>,
+  heart: <path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z" />,
+  home: <><path d="M4 11l8-7 8 7" /><path d="M6 9.5V20h12V9.5" /><path d="M10 20v-5h4v5" /></>,
+  plane: <path d="M12 3c.9 0 1.5 1 1.5 2.5V9l7 4v2l-7-2v4l2 1.5V20L12 19l-3.5 1v-1.5l2-1.5v-4l-7 2v-2l7-4V5.5C10.5 4 11.1 3 12 3z" />,
+  cart: <><circle cx="9" cy="19.5" r="1.25" /><circle cx="17" cy="19.5" r="1.25" /><path d="M3 4h2.5l2.2 10.5h10.6L20.5 8H6.6" /></>,
+};
+/** An app's own glyph, from its app.json `icon`; the grid when it has none. */
+export const AppIcon = ({ name }: { name: string }) => (Object.hasOwn(APP_ICONS, name) ? <Svg>{APP_ICONS[name]}</Svg> : <IconApp />);
 export const IconProject = () => <Svg><path d="M4 8l8-4 8 4v8l-8 4-8-4z" /><path d="M4 8l8 4 8-4M12 12v8" /></Svg>;
 export const IconMore = () => <Svg><circle cx="6" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="18" cy="12" r="1" /></Svg>;
 export const IconTrash = () => <Svg size={18}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></Svg>;

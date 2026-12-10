@@ -98,7 +98,8 @@ export type Project = {
   tasks: number;
   updated_at: string;
 };
-export type AppSummary = { id: string; title: string; description: string; error: string | null };
+/** `icon`: a glyph name from app.json (components/icons.tsx, AppIcon); "" = the default grid. */
+export type AppSummary = { id: string; title: string; description: string; icon: string; error: string | null };
 export type AppDetail = AppSummary & { source: string; chat_id: number | null; running: boolean };
 export type Task = {
   id: number;

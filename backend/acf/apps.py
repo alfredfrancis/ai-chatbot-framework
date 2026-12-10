@@ -1,8 +1,8 @@
 """Personal apps: small screens the agent (or a skill) makes for the user, shown in the menu.
 
 An app is a folder in the workspace, apps/<id>/:
-- app.json: {"title", "description", "order", "files"} - how it shows in the menu, and the files outside
-  its folder it may use
+- app.json: {"title", "description", "icon", "order", "files"} - how it shows in the menu (`icon` is one of
+  ICONS; any other value shows the default grid), and the files outside its folder it may use
 - app.oui:  the screen, in OpenUI Lang (https://openui.com). The web app renders it with its own component
   library (frontend/src/openui/library.tsx), so an app is built from design-system components, never HTML.
 
@@ -23,9 +23,9 @@ import json
 import re
 import shlex
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from acf import telemetry, workspace
 from acf.agent import loop as agent
@@ -42,6 +42,11 @@ OUTPUT_LIMIT = 20_000
 RUN_TIMEOUT = 60
 
 Action = Literal["read_file", "update_file", "ask_agent", "run", "mcp"]
+# The glyphs the web app draws for an app (frontend/src/components/icons.tsx, APP_ICONS); "" is the default grid.
+AppIcon = Literal[
+    "gauge", "wallet", "book", "activity", "list", "calendar", "chart", "check", "heart", "home", "plane", "cart"
+]
+ICONS: frozenset[str] = frozenset(get_args(AppIcon))
 SCREEN = "app.oui"
 MAX_SCREEN = 100_000
 
@@ -57,8 +62,15 @@ class NotFound(AppError):
 class Spec(BaseModel):
     title: str = Field(min_length=1, max_length=40)
     description: str = Field("", max_length=200)
+    icon: AppIcon | Literal[""] = ""
     order: int = 100
     files: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("icon", mode="before")
+    @classmethod
+    def _unknown_icon_is_the_default(cls, value: object) -> object:
+        """A misspelt icon must not break an app: it shows the default grid."""
+        return value if isinstance(value, str) and value in ICONS else ""
 
 
 @dataclass
@@ -76,6 +88,7 @@ class App:
             "id": self.id,
             "title": self.title,
             "description": self.spec.description if self.spec else "",
+            "icon": self.spec.icon if self.spec else "",
             "error": self.error,
         }
 

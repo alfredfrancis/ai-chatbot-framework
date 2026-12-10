@@ -14,10 +14,14 @@ files up to date. Ask before replacing or deleting an app the user already has.
 ## Files
 
 - `app.json` - how the app shows in the menu:
-  `{"title": "Cockpit", "description": "What needs you today", "order": 1, "files": ["assistant/profile.md"]}`.
-  `id` (the folder name): lowercase letters, digits and dashes. `title` at most 40 characters. Lower
-  `order` comes first; with more than 5 apps only the first 5 show - tell the user. `files` lists files
-  outside the app's folder the screen may read and write.
+  `{"title": "Reading list", "description": "Books to read and notes on the ones you finished", "icon": "book", "order": 1, "files": ["notes/books.md"]}`.
+  `id` (the folder name): lowercase letters, digits and dashes. `title` at most 40 characters.
+  `description` (at most 200) says in a few plain words what the app holds or helps with - never just
+  the title again or "<Title> app". `icon` is the glyph beside it in the menu, one of: gauge, wallet,
+  book, activity, list, calendar, chart, check, heart, home, plane, cart. Pick the one that fits (money:
+  wallet; habits or health: activity or heart; trips: plane; shopping: cart; a to-do board: check or
+  list); any other value shows a plain grid. Lower `order` comes first; with more than 5 apps only the
+  first 5 show - tell the user. `files` lists files outside the app's folder the screen may read and write.
 - `app.oui` - the screen, in **OpenUI Lang**. Read `skills/openui/SKILL.md` and its `reference.md`
   before writing one: the reference is the complete language and the only components that exist
   (Screen, Grid, Card, Tabs, Stat, List, Table, BarChart, LineChart, PieChart, Button, TextField,
@@ -52,7 +56,8 @@ update the app's files, and reply in one or two lines.
 
 ## Steps
 
-1. Write the data files first, then `app.json`, then `app.oui` (`root = Screen([...])` on the first line).
+1. Write the data files first, then `app.json` (with its `icon` and `description`), then `app.oui`
+   (`root = Screen([...])` on the first line).
 2. Walk the reference's "Final Verification" list. Every name you define must be reachable from root.
 3. Tell the user the app is in their menu. If the screen has problems, the page lists them and offers
    "Ask the agent to fix it", which sends you the errors.

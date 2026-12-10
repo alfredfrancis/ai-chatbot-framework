@@ -210,8 +210,9 @@ automatic refresh.
 
 Diagrams: [personal-apps.md](personal-apps.md).
 
-An app is `apps/<id>/app.json` (title, description, order, extra `files`; validated with pydantic, an
-invalid one is listed with its error) plus `apps/<id>/app.oui`, a screen in OpenUI Lang. The menu shows at
+An app is `apps/<id>/app.json` (title, description, an `icon` from a fixed set, order, extra `files`;
+validated with pydantic, an invalid one is listed with its error, but an unknown icon only shows the default
+grid) plus `apps/<id>/app.oui`, a screen in OpenUI Lang. The menu shows at
 most 5, by `order` then id.
 
 Generative UI without generated HTML: the web app renders `app.oui` with `@openuidev/react-lang` and our own

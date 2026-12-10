@@ -168,11 +168,13 @@ test("a broken screen shows its problems and the agent is asked to fix it; phone
 
 test("the sidebar shows three apps and links to all of them; Create app starts a chat with the app prompt", async ({ page }) => {
   await signUp(page);
-  const app = (id: string, title: string) => [
-    write(`apps/${id}/app.json`, JSON.stringify({ title, description: `${title} app` })),
+  const app = (id: string, title: string, description: string, icon: string) => [
+    write(`apps/${id}/app.json`, JSON.stringify({ title, description, icon })),
     write(`apps/${id}/app.oui`, 'root = Screen([Text("hi")])'),
   ];
-  await makeCockpit(page, ...app("budget", "Budget"), ...app("reading", "Reading list"), ...app("workouts", "Workouts"));
+  await makeCockpit(page, ...app("budget", "Budget", "What you spent this month, by category", "wallet"),
+    ...app("reading", "Reading list", "Books to read and notes on the ones you finished", "book"),
+    ...app("workouts", "Workouts", "Runs and gym sessions this week", "rocket"));
 
   const apps = nav(page).getByRole("group", { name: "Your apps" });
   await expect(apps.getByRole("link")).toHaveText(["Cockpit", "Budget", "Reading list", /See all apps\s*4/]);
@@ -183,6 +185,23 @@ test("the sidebar shows three apps and links to all of them; Create app starts a
     await expect(page.getByTestId(`app-${id}`)).toContainText(t);
   }
   await shot(page, "44-all-apps");
+
+  // Each app wears its own glyph, the same on the Apps page, in the sidebar and in the command menu; an
+  // app with no icon (Cockpit) or one outside the set (Workouts' "rocket") gets the default grid.
+  const glyph = (l: ReturnType<Page["locator"]>) => l.locator("svg").first().innerHTML();
+  const tile = (id: string) => glyph(page.getByTestId(`app-${id}`).locator(".tile"));
+  const grid = await tile("cockpit");
+  expect(await tile("workouts")).toBe(grid);
+  const wallet = await tile("budget"), book = await tile("reading");
+  expect(new Set([grid, wallet, book]).size).toBe(3);
+  expect(await glyph(apps.getByRole("link", { name: "Budget" }))).toBe(wallet);
+  expect(await glyph(apps.getByRole("link", { name: "Reading list" }))).toBe(book);
+  await page.keyboard.press("ControlOrMeta+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await page.getByLabel("Search commands").fill("budget");
+  expect(await glyph(menu.getByRole("option", { name: "Budget" }))).toBe(wallet);
+  await shot(page, "44b-app-icons-command-menu");
+  await page.keyboard.press("Escape");
 
   await page.getByTestId("app-workouts").click();
   await expect(page).toHaveURL(/\/apps\/workouts$/);

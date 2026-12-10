@@ -29,7 +29,7 @@ flowchart LR
   end
 
   subgraph WS["User workspace (files)"]
-    Meta["apps/<id>/app.json<br/>title · order · files"]
+    Meta["apps/<id>/app.json<br/>title · icon · order · files"]
     Screen["apps/<id>/app.oui<br/>OpenUI Lang screen"]
     Data["brief.md · tasks.json<br/>+ files listed in app.json"]
     Scripts["apps/<id>/actions/*.sh"]
