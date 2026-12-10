@@ -54,9 +54,10 @@ something is off, so that I can act without reading long text or guessing.
 
 | Criterion | Proven by |
 |---|---|
-| 1 | `backend/tests/test_mcp.py::test_presets_carry_their_icon`, `::test_builtin_preset_icons_are_bundled`, `::test_presets_file_icon`, `frontend/e2e/connections.spec.ts` › "preset logos" |
-| 2 | `backend/tests/test_skills.py::test_summary_*`, `frontend/e2e/skills.spec.ts` |
-| 3 | `frontend/e2e/home.spec.ts` › "home shows waiting messages, today's events, and agent items" |
-| 4, 5 | `frontend/e2e/ux.spec.ts` › "buttons answer the press", "controls are 44px on touch" |
-| 6 | `backend/tests/test_apps.py::test_app_icon_*`, `frontend/e2e/apps.spec.ts`, `backend/evals/apps` |
-| 7 | `frontend/e2e/projects.spec.ts` |
+| 1 | `backend/tests/test_mcp.py::test_presets_carry_their_icon`, `::test_builtin_preset_icons_are_bundled`, `::test_presets_file_icon`; `frontend/e2e/connections.spec.ts` › "popular apps and the connections made from them show the app's logo, others a letter" |
+| 2 | `backend/tests/test_skills.py::test_summary_is_the_description_before_use_when`, `::test_summary_from_frontmatter_wins_and_the_agent_keeps_the_description`, `::test_builtin_skills_have_a_summary_for_people`; `frontend/e2e/skills.spec.ts` › "upload a skill, the agent uses it, remove it", "typing / offers the skills, …" |
+| 3 | `frontend/e2e/home.spec.ts` › "home drafts, gap editing, send, keyboard, skip, and prepare" |
+| 4 | `frontend/e2e/ux.spec.ts` › "buttons answer the press: they sink and fill, and only the fill under reduced motion" |
+| 5 | `frontend/e2e/ux.spec.ts` › "controls are 44px on a touch phone", "phone › compact buttons grow to 40px" |
+| 6 | `backend/tests/test_apps.py::test_app_icon_from_the_set_is_kept`, `::test_app_icon_outside_the_set_shows_the_default_and_never_breaks_the_app`, `::test_the_web_app_draws_every_app_icon`; `frontend/e2e/apps.spec.ts` › "the sidebar shows three apps …"; `backend/evals/apps` (`make evals-real s=apps`) |
+| 7 | `frontend/e2e/projects.spec.ts` › "create a project with instructions and a folder, and chat in it" |
