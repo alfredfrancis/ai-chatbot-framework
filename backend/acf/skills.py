@@ -48,7 +48,8 @@ def summary_of(meta: dict, description: str) -> str:
     if summary := " ".join(str(meta.get("summary") or "").split()):
         return summary
     m = WHEN_RE.search(description)
-    return (description[: m.start()].strip() if m else description) or description
+    cut = description[: m.start()].strip() if m else ""
+    return cut or description
 
 
 @dataclass

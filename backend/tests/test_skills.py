@@ -3,7 +3,7 @@ import zipfile
 
 import pytest
 
-from acf import workspace
+from acf import skills, workspace
 from tests.conftest import send
 
 SKILL = b"""---
@@ -88,8 +88,6 @@ async def test_upload_zip_skill_and_agent_sees_it(client, user):
     ],
 )
 def test_summary_is_the_description_before_use_when(description, summary):
-    from acf import skills
-
     assert skills.summary_of({}, description) == summary
 
 
