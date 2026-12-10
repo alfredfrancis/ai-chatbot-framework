@@ -7,8 +7,10 @@ test("built-in skills are ready on a new account", async ({ page }) => {
   for (const name of ["skill-creator", "pdf", "action-items", "weekly-review", "price-watch", "cited-research", "plain-writing", "personal-assistant", "personal-apps", "openui"]) {
     await expect(page.getByTestId(`skill-${name}`)).toBeVisible();
   }
-  await expect(page.getByTestId("skill-price-watch")).toContainText("alert when the full price drops");
-  await expect(page.getByTestId("skill-personal-assistant")).toContainText("run the set-up interview");
+  // Each shows its summary for people, not the agent's "Use when …" description.
+  await expect(page.getByTestId("skill-price-watch")).toContainText("tells you when it drops or comes back");
+  await expect(page.getByTestId("skill-personal-assistant")).toContainText("tells you what needs you");
+  await expect(page.getByTestId("skill-personal-assistant")).not.toContainText("set-up interview");
   await shot(page, "07b-builtin-skills");
 });
 
