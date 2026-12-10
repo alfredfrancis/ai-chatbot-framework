@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+from pathlib import Path
 
 from acf import skills, workspace
+from acf.apps import ICONS
 from tests.conftest import send
 
 COCKPIT = {"title": "Cockpit", "description": "What needs you", "files": ["assistant/todo.md"]}
@@ -92,14 +95,9 @@ async def test_app_icon_outside_the_set_shows_the_default_and_never_breaks_the_a
 
 
 def test_the_web_app_draws_every_app_icon():
-    import re
-    from pathlib import Path
-
-    from acf import apps
-
     icons = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "icons.tsx"
     table = icons.read_text().split("const APP_ICONS", 1)[1].split("};", 1)[0]
-    assert set(re.findall(r"^  ([a-z]+):", table, re.M)) == apps.ICONS
+    assert set(re.findall(r"^  ([a-z]+):", table, re.M)) == ICONS
 
 
 async def test_ordering(client, user):
