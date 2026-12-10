@@ -1,9 +1,11 @@
 import json
 import re
 import shutil
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import pytest
 
 from acf import workspace
 from acf.mcp_client import ConfigError, parse_config
@@ -474,6 +476,36 @@ def test_bad_preset_token_header_is_reported(tmp_path, monkeypatch):
             assert "token_header" in str(e)
         else:
             raise AssertionError("expected ValueError")
+    finally:
+        monkeypatch.delenv("ACF_MCP_PRESETS_FILE")
+        config.reload_settings()
+
+
+async def test_presets_carry_their_icon(client, user):
+    by_id = {p["id"]: p for p in (await client.get("/api/mcp/presets")).json()["presets"]}
+    assert by_id["linear"]["icon"] == "linear" and by_id["canva"]["icon"] == ""
+
+
+def test_builtin_preset_icons_are_bundled():
+    from acf import mcp_presets
+
+    bundled = Path(__file__).resolve().parents[2] / "frontend" / "public" / "connections"
+    icons = [p.icon for p in mcp_presets.BUILTIN if p.icon]
+    assert icons and all((bundled / f"{icon}.svg").is_file() for icon in icons)
+
+
+def test_presets_file_icon(tmp_path, monkeypatch):
+    from acf import config, mcp_presets
+
+    extra = tmp_path / "p.json"
+    monkeypatch.setenv("ACF_MCP_PRESETS_FILE", str(extra))
+    try:
+        extra.write_text('[{"id": "acme", "name": "Acme", "url": "https://acme.example/mcp", "icon": "acme-logo"}]')
+        config.reload_settings()
+        assert mcp_presets.get("acme").icon == "acme-logo"
+        extra.write_text('[{"id": "acme", "name": "Acme", "url": "https://acme.example/mcp", "icon": "../x.svg"}]')
+        with pytest.raises(ValueError, match="invalid icon"):
+            mcp_presets.presets()
     finally:
         monkeypatch.delenv("ACF_MCP_PRESETS_FILE")
         config.reload_settings()
