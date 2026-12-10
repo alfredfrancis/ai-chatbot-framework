@@ -180,15 +180,17 @@ test("buttons answer the press: they sink and fill, and only the fill under redu
   await expect.poll(async () => (await style()).transform).toMatch(/^matrix\(0\.98/);
   expect((await style()).fill).not.toBe(rest.fill);
   await shot(page, "button-pressed");
+  // Let go away from the button: the press is cancelled, so nothing opens and the button stays to try again.
+  await page.mouse.move(5, 5);
   await page.mouse.up();
-  await expect(page.getByRole("form", { name: "New connection" })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(async () => (await style()).transform).toBe("none");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await button.hover();
   await page.mouse.down();
   await expect.poll(async () => (await style()).fill).not.toBe(rest.fill);
   expect((await style()).transform).toBe("none");
+  await page.mouse.move(5, 5);
   await page.mouse.up();
 });
 
