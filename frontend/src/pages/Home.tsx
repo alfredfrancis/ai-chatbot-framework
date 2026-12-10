@@ -18,6 +18,20 @@ function findGaps(text: string): string[] {
   return seen;
 }
 
+/** "[date]", "[date] and [amount]", "[date], [amount] and [time]". */
+function listGaps(gaps: string[]): string {
+  const b = gaps.map((g) => `[${g}]`);
+  return b.length < 2 ? b.join("") : `${b.slice(0, -1).join(", ")} and ${b[b.length - 1]}`;
+}
+
+/** Focus a draft and select its first [gap], so typing replaces it. */
+function goToGap(textarea: HTMLTextAreaElement | null) {
+  if (!textarea) return;
+  const m = new RegExp(GAP_RE.source).exec(textarea.value);
+  textarea.focus();
+  if (m) textarea.setSelectionRange(m.index, m.index + m[0].length);
+}
+
 function gapLabel(initialGaps: string[], draft: string): string | null {
   const live = findGaps(draft);
   if (live.length === 0) return null;
@@ -370,8 +384,11 @@ export default function Home({
                 home.messages.map((m) => {
                   const isOpen = m.status === "open" && openId === m.id;
                   const draftVal = drafts[m.id] ?? m.draft;
-                  const gap = m.status === "open" ? gapLabel(m.gaps, draftVal) : null;
-                  const blocked = findGaps(draftVal).length > 0 || !draftVal.trim();
+                  const gaps = findGaps(draftVal);
+                  // Closed, the row says what is missing; open, the line under the draft says it instead.
+                  const gap = m.status === "open" && !isOpen ? gapLabel(m.gaps, draftVal) : null;
+                  const blocked = gaps.length > 0 || !draftVal.trim();
+                  const gapsId = `gaps-${m.id}`;
                   const age = formatAge(m.received_at || m.sort_at);
                   const err = itemErrors[`msg:${m.id}`];
 
@@ -395,12 +412,14 @@ export default function Home({
                             </span>
                             <span className="home-cut home-subject">{m.subject || m.text.split("\n")[0]}</span>
                           </span>
-                          <span className={`home-state${gap ? " warn" : m.status === "open" ? " ready" : ""}${m.status === "failed" ? " err" : ""}${m.status === "sending" ? " live" : ""}`}>
-                            {m.status === "sending" ? <><span className="live-dot" aria-hidden="true" />Sending…</>
-                              : m.status === "sent" ? "Sent"
-                              : m.status === "failed" ? "Couldn't send"
-                              : gap ?? "Draft ready"}
-                          </span>
+                          {!(isOpen && gaps.length > 0) && (
+                            <span className={`home-state${gap ? " warn" : m.status === "open" ? " ready" : ""}${m.status === "failed" ? " err" : ""}${m.status === "sending" ? " live" : ""}`}>
+                              {m.status === "sending" ? <><span className="live-dot" aria-hidden="true" />Sending…</>
+                                : m.status === "sent" ? "Sent"
+                                : m.status === "failed" ? "Couldn't send"
+                                : gap ?? "Draft ready"}
+                            </span>
+                          )}
                         </button>
                         {(m.status === "sent" || m.status === "failed") && m.chat_id && (
                           <Link className="home-link" to={`/c/${m.chat_id}`}>View chat</Link>
@@ -411,7 +430,7 @@ export default function Home({
                         <div className="home-msg-body">
                           {m.text && <p className="home-their">{m.text}</p>}
                           <p className="home-faint home-to">To {m.reply_to || m.sender}</p>
-                          <div className="home-draft">
+                          <div className={`home-draft${gaps.length ? " has-gap" : ""}`}>
                             <label htmlFor={`draft-${m.id}`}><Mark size={16} />Your reply, drafted by your agent</label>
                             <textarea
                               id={`draft-${m.id}`}
@@ -426,10 +445,20 @@ export default function Home({
                               }}
                             />
                           </div>
+                          {gaps.length > 0 && (
+                            <div className="home-gap">
+                              <p id={gapsId}>Fill in {listGaps(gaps)} before you send.</p>
+                              <button type="button" className="btn ghost sm"
+                                onClick={() => goToGap(document.getElementById(`draft-${m.id}`) as HTMLTextAreaElement | null)}>
+                                Go to the gap
+                              </button>
+                            </div>
+                          )}
                           {m.basis && <p className="home-faint home-basis">{m.basis}</p>}
                           {err && <div className="banner" role="alert">{err}</div>}
                           <div className="home-msg-actions">
-                            <button type="button" className="btn primary" disabled={blocked || busyId === m.id} onClick={() => sendMessage(m)}>
+                            <button type="button" className="btn primary" disabled={blocked || busyId === m.id} onClick={() => sendMessage(m)}
+                              aria-describedby={gaps.length ? gapsId : undefined}>
                               Send on {m.app}
                               <Keys keys={["⌘", "↵"]} />
                             </button>
