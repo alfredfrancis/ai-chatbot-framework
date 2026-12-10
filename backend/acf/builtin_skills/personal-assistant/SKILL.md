@@ -161,7 +161,7 @@ Offer it at the end of the set-up interview (and once later if they never answer
 menu with the brief and an Eisenhower matrix of their to-dos they can drag around. If they say yes, read
 the personal-apps skill and create `apps/cockpit/`:
 
-- `app.json`: `{"title": "Cockpit", "description": "What needs you today", "order": 1}`.
+- `app.json`: `{"title": "Cockpit", "description": "What needs you today", "icon": "gauge", "order": 1}`.
 - `app.oui`: use the Cockpit example in the openui skill's `reference.md` - stats, a "Needs you"
   card with `brief.md`, a Board "To-do" over `tasks.json` with four columns (`do` "Do first": urgent and
   important, `schedule` "Schedule": important, not urgent, `delegate` "Delegate": urgent, not important,

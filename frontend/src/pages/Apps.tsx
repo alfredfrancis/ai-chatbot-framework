@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "react-router-dom";
 import { PageHeader, Topbar, useApp } from "../App";
-import { IconApp, IconPlus } from "../components/icons";
+import { AppIcon, IconPlus } from "../components/icons";
 
 export const CREATE_APP_PROMPT = "I want to build an app using the personal-apps skill. Interview me about my app requirements.";
 
@@ -21,7 +21,7 @@ export default function AppsPage() {
             {apps.length === 0 && <div className="empty">No apps yet. Create one and the agent will ask what it should do.</div>}
             {apps.map((a) => (
               <Link className="lrow" key={a.id} to={`/apps/${a.id}`} data-testid={`app-${a.id}`}>
-                <div className="tile" aria-hidden="true"><IconApp /></div>
+                <div className="tile" aria-hidden="true"><AppIcon name={a.icon} /></div>
                 <div className="grow">
                   <span className="title">{a.title}</span>
                   {a.description && <span className="meta">{a.description}</span>}

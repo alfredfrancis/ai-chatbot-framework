@@ -44,7 +44,7 @@ async def test_agent_creates_an_app_that_the_menu_lists(client, user):
     await send(client, chat["id"], "write: apps/cockpit/app.oui | " + SCREEN)
 
     assert (await client.get("/api/apps")).json() == [
-        {"id": "cockpit", "title": "Cockpit", "description": "What needs you", "error": None}
+        {"id": "cockpit", "title": "Cockpit", "description": "What needs you", "icon": "", "error": None}
     ]
     app = (await client.get("/api/apps/cockpit")).json()
     assert app["title"] == "Cockpit" and app["error"] is None and app["running"] is False
@@ -74,6 +74,32 @@ async def test_at_most_five_apps_and_bad_specs_are_reported(client, user):
     assert (await client.get("/api/apps/a6")).status_code == 404
     assert (await client.get("/api/apps/nope")).status_code == 404
     assert (await client.get("/api/apps/..%2Fskills")).status_code == 404
+
+
+async def test_app_icon_from_the_set_is_kept(client, user):
+    _install(user["id"], "money", {**COCKPIT, "title": "Money", "icon": "wallet"})
+    [app] = (await client.get("/api/apps")).json()
+    assert app["icon"] == "wallet" and app["error"] is None
+    assert (await client.get("/api/apps/money")).json()["icon"] == "wallet"
+
+
+async def test_app_icon_outside_the_set_shows_the_default_and_never_breaks_the_app(client, user):
+    for i, icon in enumerate(["rocket", "", 7, None, ["book"], "Book"]):
+        _install(user["id"], f"a{i}", {**COCKPIT, "title": f"A{i}", "icon": icon})
+    apps = (await client.get("/api/apps")).json()
+    assert len(apps) == 5 and all(a["icon"] == "" and a["error"] is None for a in apps)
+    assert (await _action(client, "a0", "read_file", path="apps/a0/none.md")).status_code == 200
+
+
+def test_the_web_app_draws_every_app_icon():
+    import re
+    from pathlib import Path
+
+    from acf import apps
+
+    icons = Path(__file__).resolve().parents[2] / "frontend" / "src" / "components" / "icons.tsx"
+    table = icons.read_text().split("const APP_ICONS", 1)[1].split("};", 1)[0]
+    assert set(re.findall(r"^  ([a-z]+):", table, re.M)) == apps.ICONS
 
 
 async def test_ordering(client, user):
