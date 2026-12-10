@@ -54,7 +54,7 @@ something is off, so that I can act without reading long text or guessing.
 
 | Criterion | Proven by |
 |---|---|
-| 1 | `backend/tests/test_mcp.py::test_preset_icons`, `frontend/e2e/connections.spec.ts` › "preset logos" |
+| 1 | `backend/tests/test_mcp.py::test_presets_carry_their_icon`, `::test_builtin_preset_icons_are_bundled`, `::test_presets_file_icon`, `frontend/e2e/connections.spec.ts` › "preset logos" |
 | 2 | `backend/tests/test_skills.py::test_summary_*`, `frontend/e2e/skills.spec.ts` |
 | 3 | `frontend/e2e/home.spec.ts` › "home shows waiting messages, today's events, and agent items" |
 | 4, 5 | `frontend/e2e/ux.spec.ts` › "buttons answer the press", "controls are 44px on touch" |

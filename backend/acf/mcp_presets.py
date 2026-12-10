@@ -4,7 +4,9 @@ Every built-in entry is a Streamable HTTP endpoint that works without a pre-regi
 providers support OAuth with dynamic client registration (RFC 7591), so you add it and press Sign in.
 An entry with `token_header` also takes an API key when it is added, sent as `<token_header>:
 <token_prefix><key>`; the key is optional (a service that needs one answers 401 without it, and the
-connection shows Sign in). Operators can add or override entries with a JSON file (ACF_MCP_PRESETS_FILE):
+connection shows Sign in). `icon` names a logo the web app bundles (frontend/public/connections/<icon>.svg);
+without one the app shows the name's first letter. Operators can add or override entries with a JSON file
+(ACF_MCP_PRESETS_FILE):
 
     [{"id": "acme", "name": "Acme", "description": "Tickets and docs", "url": "https://mcp.acme.com/mcp",
       "token_header": "Authorization", "token_prefix": "Bearer ", "token_label": "Acme API key"}]
@@ -20,6 +22,7 @@ from acf import config
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_ICON_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,7 @@ class Preset:
     token_header: str = ""  # set: the app takes an optional API key, sent in this header
     token_prefix: str = ""  # e.g. "Bearer "
     token_label: str = ""  # what the key is called in the form, e.g. "Parallel API key"
+    icon: str = ""  # a bundled logo, frontend/public/connections/<icon>.svg; "" = the name's first letter
 
     def to_dict(self) -> dict:
         out = asdict(self)
@@ -42,14 +46,22 @@ class Preset:
 
 
 BUILTIN: list[Preset] = [
-    Preset("linear", "Linear", "Issues, projects and cycles", "https://mcp.linear.app/mcp"),
-    Preset("notion", "Notion", "Pages, databases and search", "https://mcp.notion.com/mcp"),
-    Preset("atlassian", "Jira & Confluence", "Atlassian issues and wiki pages", "https://mcp.atlassian.com/v1/mcp"),
-    Preset("sentry", "Sentry", "Errors, issues and releases", "https://mcp.sentry.dev/mcp"),
-    Preset("monday", "monday.com", "Boards, items and updates", "https://mcp.monday.com/mcp"),
+    Preset("linear", "Linear", "Issues, projects and cycles", "https://mcp.linear.app/mcp", icon="linear"),
+    Preset("notion", "Notion", "Pages, databases and search", "https://mcp.notion.com/mcp", icon="notion"),
+    Preset(
+        "atlassian",
+        "Jira & Confluence",
+        "Atlassian issues and wiki pages",
+        "https://mcp.atlassian.com/v1/mcp",
+        icon="atlassian",
+    ),
+    Preset("sentry", "Sentry", "Errors, issues and releases", "https://mcp.sentry.dev/mcp", icon="sentry"),
+    Preset("monday", "monday.com", "Boards, items and updates", "https://mcp.monday.com/mcp", icon="monday"),
     Preset("canva", "Canva", "Designs and brand assets", "https://mcp.canva.com/mcp"),
-    Preset("intercom", "Intercom", "Customer conversations and contacts", "https://mcp.intercom.com/mcp"),
-    Preset("stripe", "Stripe", "Payments, customers and invoices", "https://mcp.stripe.com"),
+    Preset(
+        "intercom", "Intercom", "Customer conversations and contacts", "https://mcp.intercom.com/mcp", icon="intercom"
+    ),
+    Preset("stripe", "Stripe", "Payments, customers and invoices", "https://mcp.stripe.com", icon="stripe"),
     Preset("vercel", "Vercel", "Projects, deployments and logs", "https://mcp.vercel.com"),
     Preset("huggingface", "Hugging Face", "Models, datasets and Spaces", "https://huggingface.co/mcp"),
     # Works without a key at lower rate limits (search and page reading); a key raises them.
@@ -85,6 +97,9 @@ def _load_file(path: str) -> list[Preset]:
         header = str(item.get("token_header", ""))
         if header and not _HEADER_RE.match(header):
             raise ValueError(f'MCP presets file {path}: entry "{pid}" has an invalid token_header "{header}"')
+        icon = str(item.get("icon", ""))
+        if icon and not _ICON_RE.match(icon):
+            raise ValueError(f'MCP presets file {path}: entry "{pid}" has an invalid icon "{icon}" (a-z, 0-9, -)')
         out.append(
             Preset(
                 pid,
@@ -94,6 +109,7 @@ def _load_file(path: str) -> list[Preset]:
                 token_header=header,
                 token_prefix=str(item.get("token_prefix", "")),
                 token_label=str(item.get("token_label", "")) or ("API key" if header else ""),
+                icon=icon,
             )
         )
     return out

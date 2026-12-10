@@ -203,6 +203,38 @@ test("add a popular app in one click and sign in", async ({ page }) => {
   expect(json.mcpServers.notes).toEqual({ url: `http://127.0.0.1:${PORTS.oauth}/mcp` });
 });
 
+test("popular apps and the connections made from them show the app's logo, others a letter", async ({ page }) => {
+  await signUp(page);
+  await openConnections(page);
+  const apps = page.getByRole("region", { name: "Popular apps" });
+  const logo = (testId: string) => page.getByTestId(testId).locator(".tile img");
+  const loaded = (testId: string) => logo(testId).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
+
+  await expect(logo("preset-linear")).toHaveAttribute("src", "/connections/linear.svg");
+  expect(await loaded("preset-linear")).toBe(true);
+  expect(await loaded("preset-stripe")).toBe(true);
+  await expect(page.getByTestId("preset-canva").locator(".tile")).toHaveText("C");
+  await expect(logo("preset-canva")).toHaveCount(0);
+  // Decorative: the row is named by its text, the tile adds nothing to it.
+  await expect(page.getByTestId("preset-linear").locator(".tile")).toHaveAttribute("aria-hidden", "true");
+  await expect(logo("preset-linear")).toHaveAttribute("alt", "");
+
+  await apps.getByRole("button", { name: "Connect Notes" }).click();
+  await expect(apps.getByTestId("preset-notes")).toContainText("Added");
+  await expect(logo("server-notes")).toHaveAttribute("src", "/connections/notion.svg");
+  expect(await loaded("server-notes")).toBe(true);
+
+  await addRemote(page, "wiki", `http://127.0.0.1:${PORTS.oauth}/mcp`);
+  await expect(page.getByTestId("server-wiki").locator(".tile")).toHaveText("w");
+  await expect(logo("server-wiki")).toHaveCount(0);
+  await shot(page, "09e-connections-logos");
+  await page.emulateMedia({ colorScheme: "light" });
+  await shot(page, "09e-connections-logos-light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot(page, "09e-connections-logos-phone");
+});
+
 test("connect an app that takes an optional API key", async ({ page }) => {
   await signUp(page);
   await nav(page).getByRole("link", { name: "Connections" }).click();

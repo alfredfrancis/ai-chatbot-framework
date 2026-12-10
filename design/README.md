@@ -44,6 +44,8 @@ Dark is the primary theme; light mirrors it and applies when the OS prefers ligh
 - **Data**: `accent-2` (teal) is a second data colour for chart bars and file-type tags, never an action.
 - **State**: errors `danger`, attention `warning`, each with a `-subtle` fill for banners and badges.
 - **Brand**: `brand-signal` is for the mark only, never text on light; `brand-ink` is the wordmark.
+- **Other companies' logos**: a connection's logo sits on a `logo-ground` (white) tile in both themes, so
+  dark marks read on dark. Without a logo the tile is the name's first letter in `text-muted` on `bg-hover`.
 
 ## Typography
 

@@ -169,8 +169,21 @@ function ServerForm({ initial, editing, onDone, onCancel }: { initial: Draft; ed
   );
 }
 
-function ServerRow({ s, editable, onChange, onEdit, onDelete }: {
-  s: McpServer; editable: boolean; onChange: () => void; onEdit: () => void; onDelete: () => Promise<void>;
+/** The app's logo when it ships one, else the name's first letter. Decorative: the name is text beside it. */
+function ServiceTile({ name, icon }: { name: string; icon: string }) {
+  const [broken, setBroken] = useState(false);
+  if (icon && !broken) {
+    return (
+      <span className="tile logo" aria-hidden="true">
+        <img src={`/connections/${icon}.svg`} alt="" width={24} height={24} onError={() => setBroken(true)} />
+      </span>
+    );
+  }
+  return <span className="tile letter" aria-hidden="true">{name.trim().charAt(0)}</span>;
+}
+
+function ServerRow({ s, icon, editable, onChange, onEdit, onDelete }: {
+  s: McpServer; icon: string; editable: boolean; onChange: () => void; onEdit: () => void; onDelete: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -198,6 +211,7 @@ function ServerRow({ s, editable, onChange, onEdit, onDelete }: {
   const where = s.transport === "stdio" ? "Runs on your agent's computer" : "Remote";
   return (
     <div className="lrow" data-testid={`server-${s.name}`}>
+      <ServiceTile name={s.name} icon={icon} />
       <div className="grow">
         <div className="title">{s.name}</div>
         <div className="meta">
@@ -243,6 +257,7 @@ function PresetCard({ p, onAdd }: { p: McpPreset; onAdd: (p: McpPreset, token?: 
   const keyId = `preset-key-${p.id}`;
   return (
     <div className="lrow" data-testid={`preset-${p.id}`}>
+      <ServiceTile name={p.name} icon={p.icon} />
       <div className="grow">
         <span className="title">{p.name}</span><span className="meta">{p.description}</span>
         {asking && !p.added && (
@@ -340,6 +355,8 @@ export default function ConnectionsPage() {
   };
 
   const hasServers = !!servers?.length;
+  // A connection made from a preset (same name, same address) wears its logo.
+  const fromPreset = new Map(presets.filter((p) => p.added).map((p) => [p.id, p.icon]));
   return (
     <>
     <Topbar title="Connections" phoneOnly />
@@ -367,7 +384,7 @@ export default function ConnectionsPage() {
                 <h2 id="your-connections">Your connections</h2>
                 <div className="list">
                   {servers.map((s) => (
-                    <ServerRow key={s.name} s={s} onChange={refresh} editable={!!entries?.[s.name] && !editing}
+                    <ServerRow key={s.name} s={s} icon={fromPreset.get(s.name) ?? ""} onChange={refresh} editable={!!entries?.[s.name] && !editing}
                       onEdit={() => entries && setEditing({ name: s.name, draft: toDraft(s.name, entries[s.name]) })}
                       onDelete={() => remove(s.name)} />
                   ))}

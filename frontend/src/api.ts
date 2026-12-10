@@ -132,6 +132,8 @@ export type McpPreset = {
   /** Set when the app takes an optional API key; the key is sent in this header. */
   token_header: string;
   token_label: string;
+  /** A logo the app bundles, /connections/<icon>.svg; "" = the name's first letter. */
+  icon: string;
 };
 /** A model in the user's list: from the server's list, or one they added. */
 export type ModelEntry = {
