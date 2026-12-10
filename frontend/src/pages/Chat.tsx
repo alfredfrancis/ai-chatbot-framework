@@ -598,7 +598,7 @@ export function Composer({ onSend, onStop, running, background = false, placehol
             <li key={s.name} id={`skill-${s.name}`} role="option" aria-selected={i === choice}
               onMouseDown={(e) => { e.preventDefault(); pick(s); }} onMouseMove={() => { if (i !== choice) setChoice(i); }}>
               <span className="name">/{s.name}</span>
-              <span className="about">{s.description}</span>
+              <span className="about">{s.summary}</span>
             </li>
           ))}
         </ul>

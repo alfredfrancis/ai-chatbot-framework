@@ -21,7 +21,7 @@ function SkillRow({ s, onRemove }: { s: Skill; onRemove: (s: Skill) => Promise<v
     <div className="lrow" data-testid={`skill-${s.name}`}>
       <div className="grow">
         <span className="title" title={s.name}>{readable(s.name)}</span>
-        <span className="meta">{s.description}</span>
+        {s.summary && <span className="meta">{s.summary}</span>}
       </div>
       <div className="side">
         <span className="files">{s.files} file{s.files === 1 ? "" : "s"}</span>
@@ -110,6 +110,7 @@ export default function SkillsPage() {
           <p className="hint">
             A skill is a <code>.zip</code> with a <code>SKILL.md</code> inside (a name and a description at the top, then instructions) plus any
             scripts it needs, or a single <code>SKILL.md</code>. The agent sees only the name and description until a job needs the skill.
+            An optional <code>summary</code> is the line shown here.
           </p>
         </div>
       </div>

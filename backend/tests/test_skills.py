@@ -1,6 +1,8 @@
 import io
 import zipfile
 
+import pytest
+
 from acf import workspace
 from tests.conftest import send
 
@@ -55,6 +57,7 @@ async def test_upload_zip_skill_and_agent_sees_it(client, user):
     assert r.json() == {
         "name": "charts",
         "description": "Make bar charts from CSV files. Use when asked for a chart.",
+        "summary": "Make bar charts from CSV files.",
         "path": "skills/charts/SKILL.md",
         "files": 2,
         "builtin": False,
@@ -69,6 +72,45 @@ async def test_upload_zip_skill_and_agent_sees_it(client, user):
 
     assert (await client.delete("/api/skills/charts")).status_code == 200
     assert {s["name"] for s in (await client.get("/api/skills")).json()} == BUILTIN
+
+
+@pytest.mark.parametrize(
+    ("description", "summary"),
+    [
+        ("Make charts. Use when asked for a chart.", "Make charts."),
+        ("Read PDFs - merge, split. Use whenever a PDF is involved.", "Read PDFs - merge, split."),
+        ("Research on the web! Use for news and comparisons.", "Research on the web!"),
+        ("Plan the week. It helps. Use when planning. Use for reviews.", "Plan the week. It helps."),
+        ("Charts for the use when you need them.", "Charts for the use when you need them."),
+        ("Make charts; Use when asked.", "Make charts; Use when asked."),
+        ("Use when asked for a chart.", "Use when asked for a chart."),
+        ("", ""),
+    ],
+)
+def test_summary_is_the_description_before_use_when(description, summary):
+    from acf import skills
+
+    assert skills.summary_of({}, description) == summary
+
+
+async def test_summary_from_frontmatter_wins_and_the_agent_keeps_the_description(client, user):
+    md = SKILL.replace(b"---\n# Charts", b"summary: Draws charts from your spreadsheets.\n---\n# Charts")
+    r = await client.post("/api/skills", files={"file": ("SKILL.md", md)})
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"] == "Draws charts from your spreadsheets."
+    assert r.json()["description"] == "Make bar charts from CSV files. Use when asked for a chart."
+    chat_id = (await client.post("/api/chats", json={})).json()["id"]
+    system = (await send(client, chat_id, "show system")).final
+    assert "- charts: Make bar charts from CSV files. Use when asked for a chart." in system
+    assert "Draws charts" not in system
+
+
+async def test_builtin_skills_have_a_summary_for_people(client, user):
+    builtins = [s for s in (await client.get("/api/skills")).json() if s["builtin"]]
+    assert {s["name"] for s in builtins} == BUILTIN
+    for s in builtins:
+        assert s["summary"] and s["summary"] != s["description"], s["name"]
+        assert "Use when" not in s["summary"] and len(s["summary"]) <= 120, s["name"]
 
 
 async def test_upload_single_skill_md(client, user):

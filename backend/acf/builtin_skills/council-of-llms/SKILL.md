@@ -1,6 +1,7 @@
 ---
 name: council-of-llms
 description: Put one question to several models at once, each as an independent sub-agent, then compare their answers and give the best one. Use for "/council-of-llms …", "ask the council", "get a second opinion from other models", and for decisions, reviews or hard questions where being wrong is costly.
+summary: Asks several models the same question and gives you the best answer.
 ---
 
 # Council of LLMs

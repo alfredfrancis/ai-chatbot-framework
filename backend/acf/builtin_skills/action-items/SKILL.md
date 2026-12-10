@@ -1,6 +1,7 @@
 ---
 name: action-items
 description: Turn a document, meeting notes or a transcript into decisions, deadlines and tasks, each with its source. Use when asked for action items, next steps, deadlines, obligations or a summary of who does what.
+summary: Turns notes, meetings or transcripts into decisions, deadlines and tasks, each with where it came from.
 ---
 
 # Action items

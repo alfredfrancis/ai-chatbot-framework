@@ -84,7 +84,8 @@ export type SigninSettings = { signup: SignupMode; allowed_domains: string[]; em
 export type Page<K extends string, T> = Record<K, T[]> & { total: number; offset: number; limit: number; budgets_on?: boolean };
 export type FileEntry = { name: string; path: string; type: "dir" | "file"; size?: number; items?: number };
 export type Artifact = { path: string; name: string; kind: "uploaded" | "produced"; size: number; modified_at: string };
-export type Skill = { name: string; description: string; path: string; files: number; builtin: boolean };
+/** `description` tells the agent when to use the skill; `summary` is the line people read. */
+export type Skill = { name: string; description: string; summary: string; path: string; files: number; builtin: boolean };
 export type ChatSummary = { id: number; title: string; task_id: number | null; project_id: number | null; updated_at: string };
 /** Ongoing work with its own instructions and, optionally, a folder in the workspace ("" = none). */
 export type Project = {

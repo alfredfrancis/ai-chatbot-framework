@@ -1,6 +1,7 @@
 ---
 name: cited-research
 description: Research a question on the web and answer with numbered sources the user can check. Use for research, comparisons, news, "what is the latest on X", and any report or document built on facts from outside sources.
+summary: Answers a question from the web, with numbered sources you can check.
 ---
 
 # Cited research

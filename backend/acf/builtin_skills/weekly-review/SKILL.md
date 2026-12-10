@@ -1,6 +1,7 @@
 ---
 name: weekly-review
 description: A weekly reset - what was done, what is slipping, what is waiting on others, and a plan for next week from the user's calendar, tasks, email and notes. Use for "run my weekly review", "plan my week" or a scheduled weekly review.
+summary: Looks back at your week with you and plans the next one.
 ---
 
 # Weekly review
