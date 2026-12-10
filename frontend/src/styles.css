@@ -4,6 +4,9 @@
 @import "@fontsource-variable/geist-mono";
 @import "./tokens.css";
 
+/* Fingers need bigger targets than a mouse: every control grows on a touch screen. */
+@media (pointer: coarse) { :root { --control-md: var(--control-md-touch); --control-sm: var(--control-sm-touch); } }
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); font-size: 16px; line-height: 24px;
@@ -32,7 +35,8 @@ code, pre, .mono { font-family: var(--font-mono); font-size: 14px; line-height: 
 /* ---------- controls ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); height: var(--control-md); padding: 0 var(--space-4);
   border-radius: var(--radius-md); border: 1px solid transparent; font-weight: 550; cursor: pointer; white-space: nowrap; text-decoration: none;
-  background: var(--bg-elevated); color: var(--text); border-color: var(--border-strong); transition: background 0.12s, border-color 0.12s, filter 0.12s; }
+  background: var(--bg-elevated); color: var(--text); border-color: var(--border-strong);
+  transition: background 0.12s, border-color 0.12s, filter 0.12s, transform 90ms ease-out; }
 .btn:hover { background: var(--bg-hover); text-decoration: none; }
 .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
 .btn.primary:hover { filter: brightness(1.07); background: var(--accent); }
@@ -40,6 +44,10 @@ code, pre, .mono { font-family: var(--font-mono); font-size: 14px; line-height: 
 .btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
 .btn.danger { background: transparent; color: var(--danger); border-color: var(--border); }
 .btn.danger:hover { background: var(--danger-subtle); }
+/* The press answers at once: the button sinks a pixel and fills a step darker. */
+.btn:active:not(:disabled) { transform: translateY(1px) scale(0.985); background: var(--bg-selected); }
+.btn.primary:active:not(:disabled) { background: var(--accent); filter: brightness(0.94); }
+@media (prefers-reduced-motion: reduce) { .btn:active:not(:disabled) { transform: none; } }
 .btn.sm { height: var(--control-sm); padding: 0 var(--space-3); font-size: 14px; }
 .btn.lg { height: var(--control-lg); padding: 0 var(--space-6); }
 .btn.icon { width: var(--control-md); padding: 0; }

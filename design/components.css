@@ -5,7 +5,7 @@
 
 /* Button */
 .acf-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); height: var(--control-md); padding: 0 var(--space-4);
-  border-radius: var(--radius-md); border: 1px solid transparent; font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s; }
+  border-radius: var(--radius-md); border: 1px solid transparent; font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s, filter .12s, transform 90ms ease-out; }
 .acf-btn.primary { background: var(--accent); color: var(--accent-fg); }
 .acf-btn.primary:hover { filter: brightness(1.06); }
 .acf-btn.secondary { background: var(--bg-elevated); color: var(--text); border-color: var(--border-strong); }
@@ -17,6 +17,10 @@
 .acf-btn.lg { height: var(--control-lg); padding: 0 var(--space-6); }
 .acf-btn.icon { width: var(--control-md); padding: 0; }
 .acf-btn:disabled { opacity: .4; cursor: default; filter: none; }
+.acf-btn:active:not(:disabled) { transform: translateY(1px) scale(.985); background: var(--bg-selected); }
+.acf-btn.primary:active:not(:disabled) { background: var(--accent); filter: brightness(.94); }
+@media (prefers-reduced-motion: reduce) { .acf-btn:active:not(:disabled) { transform: none; } }
+@media (pointer: coarse) { .acf { --control-md: var(--control-md-touch); --control-sm: var(--control-sm-touch); } }
 
 /* Input */
 .acf-field { display: flex; flex-direction: column; gap: var(--space-2); }

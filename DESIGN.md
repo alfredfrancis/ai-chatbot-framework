@@ -165,7 +165,7 @@ components:
 A self-hosted AI agent for people who don't write code. The look is called **Signal**: a precise
 workspace borrowing the discipline of tools like Linear (not their look). Dark first, hairline
 structure, lists you can scan, and every action one keystroke away. It is set larger than most
-productivity tools (16px text, 40px controls) because the people using it are not power users, and
+productivity tools (16px text, 40px controls, 44px on touch) because the people using it are not power users, and
 comfort beats density. The one signature move: the logo's wave is alive only while the agent works.
 
 Principles:
@@ -175,7 +175,7 @@ Principles:
 2. **One accent, from the logo.** Everything is neutral except the green that marks the one primary
    action, focus, selection and live state.
 3. **Keyboard first, mouse friendly.** Every primary action has a shortcut shown as a `Kbd` (`⌘K` command
-   menu, `C` new chat, `G` then a letter to go to a page). Targets are still ≥ 40px.
+   menu, `C` new chat, `G` then a letter to go to a page). Targets are still ≥ 40px (44px on touch).
 4. **Show the work.** Agent tool calls are rows (`ToolStep`) with a state, a plain verb, a mono detail and
    a duration, never hidden behind spinners.
 5. **Big enough to read.** `body` is 16px, chat messages `body-lg` 17px; `caption` 13px is the floor.
@@ -253,12 +253,17 @@ Button, Input, Kbd, Badge, NavItem, ListRow, ToolStep, Composer, CommandMenu. Re
 
 - **Buttons**: default (`bg-elevated`, `border-strong` outline), `primary` (`accent` fill, `accent-fg`
   text; one per screen), `ghost` (no fill, `text-muted`, `bg-hover` on hover), `danger`. Heights
-  `control-sm` / `control-md` / `control-lg`; compact buttons grow to `control-md` on phones.
+  `control-sm` / `control-md` / `control-lg`; compact buttons grow to `control-md` on phones. On a touch
+  screen (`pointer: coarse`) `control-md` is `control-md-touch` (44px) and `control-sm` is
+  `control-sm-touch` (40px).
 - **Inputs**: `control-md` high, `radius-md`, `border-strong` outline; the caret is `accent`.
 - **Focus**: a 2px `accent` outline with a 2px offset on every focusable element.
 - **ToolStep**: a row with a state (check, cross, or the live wave), a verb, a mono detail that truncates,
   and a duration. While running, the verb shimmers.
-- **Motion**: 120–160ms ease-out for hover and selection; the command menu scales in from 98%. Live
+- **Motion**: 120–160ms ease-out for hover and selection; the command menu scales in from 98%. A pressed
+  button answers at once (90ms): it moves down 1px and scales to 98.5%, a non-primary one fills
+  `bg-selected` and the primary one darkens (brightness 94%); under `prefers-reduced-motion` only the fill
+  changes. Live
   things only: the wave speaks (scaleY to 0.55, 1.3s) while the agent works, a running step's verb
   shimmers (2.4s), live dots send a ring every 3s. All of it stops under `prefers-reduced-motion`.
 

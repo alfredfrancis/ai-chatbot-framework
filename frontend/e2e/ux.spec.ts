@@ -166,3 +166,42 @@ test.describe("phone", () => {
     expect((await page.getByRole("button", { name: "Insert example" }).boundingBox())!.height).toBe(40);
   });
 });
+
+test("buttons answer the press: they sink and fill, and only the fill under reduced motion", async ({ page }) => {
+  await signUp(page);
+  await nav(page).getByRole("link", { name: "Connections" }).click();
+  const button = page.getByRole("button", { name: "Add custom connection" });
+  const style = () => button.evaluate((el) => { const s = getComputedStyle(el); return { transform: s.transform, fill: s.backgroundColor }; });
+  await button.hover();
+  const rest = await style();
+  expect(rest.transform).toBe("none");
+
+  await page.mouse.down();
+  await expect.poll(async () => (await style()).transform).toMatch(/^matrix\(0\.98/);
+  expect((await style()).fill).not.toBe(rest.fill);
+  await shot(page, "button-pressed");
+  await page.mouse.up();
+  await expect(page.getByRole("form", { name: "New connection" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await button.hover();
+  await page.mouse.down();
+  await expect.poll(async () => (await style()).fill).not.toBe(rest.fill);
+  expect((await style()).transform).toBe("none");
+  await page.mouse.up();
+});
+
+test("controls are 44px on a touch phone", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: "dark" });
+  const page = await context.newPage();
+  await signUp(page);
+  expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+  await page.getByRole("button", { name: "Open menu" }).click();
+  await nav(page).getByRole("link", { name: "Connections" }).click();
+  expect((await page.getByRole("button", { name: "Add custom connection" }).boundingBox())!.height).toBe(44);
+  await page.getByRole("button", { name: "Edit as JSON" }).click();
+  expect((await page.getByRole("button", { name: "Insert example" }).boundingBox())!.height).toBe(44);
+  await shot(page, "touch-controls-44px");
+  await context.close();
+});
