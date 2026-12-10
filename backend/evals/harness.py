@@ -29,6 +29,7 @@ import httpx
 import uvicorn
 
 LLM_VARS = ("ACF_LLM_PROVIDER", "ACF_LLM_MODEL", "ACF_LLM_API_KEY", "ACF_LLM_BASE_URL")
+TURN_TIMEOUT = 600  # seconds for one turn
 MAIL_MCP = str(Path(__file__).resolve().parents[1] / "tests" / "fakes" / "mail_mcp.py")
 
 
@@ -103,7 +104,10 @@ async def _prompt(acp, chat_id: int, text: str):
     start = len(acp.notifications)
     stop_reason = error = None
     try:
-        res = await acp.request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]})
+        # A real model building something (an app: data, app.json, a screen) takes minutes, not the test default.
+        res = await acp.request(
+            "session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]}, timeout=TURN_TIMEOUT
+        )
         stop_reason = res["stopReason"]
     except RpcError as e:
         error = e.message
