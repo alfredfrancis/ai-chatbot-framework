@@ -186,7 +186,8 @@ any pod it misses. The app pods mount the data claim at `ACF_DATA_DIR` and use t
 
 ## Skills (`backend/acf/skills.py`)
 
-`skills/<name>/SKILL.md` with YAML frontmatter (`name`, `description`). A message calls a skill with
+`skills/<name>/SKILL.md` with YAML frontmatter (`name`, `description`, and an optional `summary`: the
+line the Skills page shows people, while the prompt keeps `description`). A message calls a skill with
 `/name` (the chat's message box offers them after `/`): `skills.reference`, applied in `agent.start`,
 stores the message with a line `[Use skill: name](skills/name/SKILL.md)` for each one that exists, which
 the prompt tells the agent to read first; clients get the message without those lines.

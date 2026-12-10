@@ -29,7 +29,12 @@ test("upload a skill, the agent uses it, remove it", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText("Added “charts”.");
   const card = page.getByTestId("skill-charts");
   await expect(card).toContainText("Make clean bar charts from CSV files.");
+  // People read what a skill does for them; "Use when …" is for the agent.
+  await expect(card).not.toContainText("Use when");
   await expect(card).toContainText("2 files");
+  await expect(page.getByTestId("skill-council-of-llms").locator(".meta"))
+    .toHaveText("Asks several models the same question and gives you the best answer.");
+  await expect(page.getByTestId("skill-pdf").locator(".meta")).toHaveText("Reads, makes and changes PDF files for you.");
   await shot(page, "07-skills");
 
   await page.getByTestId("skill-upload").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
@@ -63,7 +68,7 @@ test("typing / offers the skills, and /name makes the agent use one", async ({ p
   const menu = page.getByRole("listbox", { name: "Skills" });
   await expect(menu.getByRole("option").first()).toBeVisible();
   await box.pressSequentially("coun");
-  await expect(menu.getByRole("option")).toHaveText([/^\/council-of-llms.*several models/]);
+  await expect(menu.getByRole("option")).toHaveText(["/council-of-llmsAsks several models the same question and gives you the best answer."]);
   await shot(page, "11-skill-menu");
   // A slow device: the next frame comes after the first keys, which still go after the picked "/name ".
   await page.evaluate(() => {

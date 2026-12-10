@@ -1,6 +1,7 @@
 ---
 name: skill-creator
 description: How to write or improve a skill. Use when the user asks you to remember how to do a task or to make a skill, when you solved a multi-step task that is likely to come up again, or when a skill you followed was wrong or incomplete.
+summary: Teaches your agent a task, so it does it your way next time.
 ---
 
 # Creating and improving skills
@@ -21,6 +22,7 @@ later chat gets it right the first time.
    ---
    name: weekly-report
    description: One or two sentences saying what it does AND when to use it.
+   summary: One short sentence for the user, saying what it does for them ("Writes your weekly report").
    ---
 
    # Weekly report

@@ -1,6 +1,7 @@
 ---
 name: openui
 description: Show a chart, a table, a plan or a small interactive view (sliders, choices, buttons that reply) right in a chat answer, written in OpenUI Lang. Also the language personal apps are written in. Use when numbers read better as a chart, when the user should pick or adjust something, or before writing an app's app.oui.
+summary: Shows charts, tables and small controls right in a chat answer.
 pinned: true
 ---
 

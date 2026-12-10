@@ -1,6 +1,7 @@
 ---
 name: plain-writing
 description: Edit text so it reads like a person wrote it - clear, specific and free of the usual AI phrasing. Use when the user asks to make writing sound more natural or human, less robotic, or to polish an email, post or document.
+summary: Edits your text so it reads like a person wrote it.
 ---
 
 # Plain writing

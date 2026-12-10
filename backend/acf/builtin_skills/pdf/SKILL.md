@@ -1,6 +1,7 @@
 ---
 name: pdf
 description: Read, create and change PDF files - extract text and tables, merge, split, rotate, fill forms, or turn notes into a clean PDF. Use whenever a PDF is involved.
+summary: Reads, makes and changes PDF files for you.
 ---
 
 # PDF

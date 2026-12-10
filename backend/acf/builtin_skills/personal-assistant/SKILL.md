@@ -1,6 +1,7 @@
 ---
 name: personal-assistant
 description: A proactive personal assistant over the user's email, calendar and other connected apps - what needs attention now, a to-do list, a shopping list, trip and holiday plans, routines worth streamlining and things worth automating. Use for "what do I need to know today", "be my assistant", "plan my day", "anything I'm missing", a daily or weekly brief, or a scheduled assistant run. The first time, run the set-up interview.
+summary: Keeps an eye on your email, calendar and to-dos, and tells you what needs you.
 pinned: true
 ---
 

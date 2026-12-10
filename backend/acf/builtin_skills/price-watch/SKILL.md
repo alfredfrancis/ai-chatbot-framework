@@ -1,6 +1,7 @@
 ---
 name: price-watch
 description: Watch a product, flight, hotel or ticket and alert when the full price drops below a limit or it comes back in stock. Use when asked to track a price or availability over time, and for each scheduled check of a watch.
+summary: Watches a price or a sold-out item and tells you when it drops or comes back.
 ---
 
 # Price watch

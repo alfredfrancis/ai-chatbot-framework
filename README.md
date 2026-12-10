@@ -494,11 +494,15 @@ A skill is a folder with a `SKILL.md`:
 ---
 name: weekly-report
 description: Write the weekly sales report. Use when asked for the weekly report.
+summary: Writes your weekly sales report from the sales data.
 ---
 # Weekly report
 1. Run `python skills/weekly-report/make.py data/sales.csv`
 2. …
 ```
+
+The agent sees `name` and `description`. `summary` (optional) is the line people see on the Skills page;
+without one it is the description up to its "Use when …" sentence.
 
 Upload it as a `.zip` (or just the `SKILL.md`) on the Skills page, or ask the agent to create one —
 every workspace starts with a `skill-creator` skill that teaches it how, plus a few general skills

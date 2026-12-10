@@ -1,5 +1,6 @@
 """Skills in the Agent Skills format: a folder with a SKILL.md whose YAML frontmatter has a `name` and
-a `description`, plus any scripts or reference files it needs.
+a `description`, plus any scripts or reference files it needs. An optional `summary` is the line people
+see on the Skills page; without one it is the description up to its "Use when …" part.
 
 They live in the user's workspace under skills/<name>/ (so /workspace/skills/<name>/ in the sandbox).
 Only names and descriptions go into the system prompt; the agent reads SKILL.md when a task needs it
@@ -38,10 +39,23 @@ STATE_FILE = ".acf/skills.json"  # {"seeded": [names], "used": {name: unix time}
 DAY = 86_400
 
 
+# The sentence of a description that tells the agent when to use the skill: people don't need it.
+WHEN_RE = re.compile(r"(?:^|(?<=[.!?]))\s*Use (?:when|for|whenever)\b")
+
+
+def summary_of(meta: dict, description: str) -> str:
+    """The line people read: the frontmatter `summary`, else the description before its "Use when …" sentence."""
+    if summary := " ".join(str(meta.get("summary") or "").split()):
+        return summary
+    m = WHEN_RE.search(description)
+    return (description[: m.start()].strip() if m else description) or description
+
+
 @dataclass
 class Skill:
     name: str
-    description: str
+    description: str  # what the agent sees, in the system prompt
+    summary: str  # what people see, on the Skills page
     path: str  # relative to the workspace, e.g. skills/charts/SKILL.md
     files: int
     builtin: bool = False  # came with AI Chatbot Framework (acf/builtin_skills/), possibly changed since
@@ -50,6 +64,7 @@ class Skill:
         return {
             "name": self.name,
             "description": self.description,
+            "summary": self.summary,
             "path": self.path,
             "files": self.files,
             "builtin": self.builtin,
@@ -232,7 +247,16 @@ def list_skills(user_id: int) -> list[Skill]:
         desc = " ".join(str(meta.get("description") or "").split())
         files = sum(1 for p in md.parent.rglob("*") if p.is_file())
         path = f"{SKILLS_DIR}/{folder.name}/SKILL.md"
-        out.append(Skill(name=name, description=desc, path=path, files=files, builtin=folder.name in builtin))
+        out.append(
+            Skill(
+                name=name,
+                description=desc,
+                summary=summary_of(meta, desc),
+                path=path,
+                files=files,
+                builtin=folder.name in builtin,
+            )
+        )
     return out
 
 

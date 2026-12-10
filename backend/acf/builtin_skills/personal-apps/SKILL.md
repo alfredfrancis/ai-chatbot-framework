@@ -1,6 +1,7 @@
 ---
 name: personal-apps
 description: Make or change a personal app - a small screen in the user's menu (a cockpit, a dashboard, a to-do board, a tracker) written in OpenUI Lang over files in apps/<id>/, which the user can click and drag in and which can send work back to you. Use when the user or another skill wants a page they can open from the menu instead of a chat answer.
+summary: Builds small apps for your menu, like a dashboard, a tracker or a to-do board.
 pinned: true
 ---
 
