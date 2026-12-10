@@ -31,7 +31,7 @@ the agent remembered.
 ## Positioning
 
 An agent built for non-developers. Most agent tools assume a developer at the keyboard; this one is set
-for comfort over density (16px text, 40px controls), uses plain words, needs no per-user setup, and shows
+for comfort over density (16px text, 40px controls, 44px on touch), uses plain words, needs no per-user setup, and shows
 its work as readable steps instead of logs. Self-hosting, a private sandbox per person and open formats
 make that trustworthy, but ease is the lead.
 
@@ -89,5 +89,5 @@ make that trustworthy, but ease is the lead.
 ## Accessibility & Inclusion
 
 WCAG 2.2 AA: text contrast ≥ 4.5:1 and UI contrast ≥ 3:1 in both themes, full keyboard use with visible
-focus, targets ≥ 40px, labelled controls (tests select by role and label), `prefers-reduced-motion`
+focus, targets ≥ 40px (44px on touch screens), labelled controls (tests select by role and label), `prefers-reduced-motion`
 respected, and layouts that work from 390px wide up.

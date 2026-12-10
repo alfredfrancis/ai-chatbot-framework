@@ -100,7 +100,7 @@ scripts/agent/as-user.sh make test   # as root (cloud sessions): Docker tests ne
    `design/README.md` is the brand book (in DESIGN.md's section order) and `design/components.css` the
    reference component styles. `PRODUCT.md` says who it is for and the accessibility bar (WCAG 2.2 AA).
    Dark first, light via the OS; the logo green (`brand-signal`) is for the mark only, `accent` for the one
-   primary action, focus and live state. Text ≥ 16px (caption 13px floor), controls 40px. No new colours or one-off values in
+   primary action, focus and live state. Text ≥ 16px (caption 13px floor), controls 40px (44px on touch). No new colours or one-off values in
    components; inline 1.75px stroke SVG icons in `components/icons.tsx`. Light + dark + 390px wide must
    all work; real buttons/labels (tests select by role and label). Keyboard: ⌘K menu, `C`, `G`+letter.
 8. **Style**: Python 3.12, ruff (line length 120), type hints on public functions; TypeScript strict.

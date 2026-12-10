@@ -42,6 +42,8 @@
   --control-sm: 32px;
   --control-md: 40px;
   --control-lg: 48px;
+  --control-md-touch: 44px;
+  --control-sm-touch: 40px;
   --sidebar-width: 288px;
   --content-width: 880px;
   --panel-width: 400px;
