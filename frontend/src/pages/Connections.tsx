@@ -355,7 +355,7 @@ export default function ConnectionsPage() {
   };
 
   const hasServers = !!servers?.length;
-  // A connection made from a preset (same name, same address) wears its logo.
+  // A connection added from a preset is named after the preset's id, so it wears that preset's logo.
   const fromPreset = new Map(presets.filter((p) => p.added).map((p) => [p.id, p.icon]));
   return (
     <>
