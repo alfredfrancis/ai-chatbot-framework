@@ -127,8 +127,15 @@ test("home drafts, gap editing, send, keyboard, skip, and prepare", async ({ pag
   await nav(page).getByRole("link", { name: "Chats" }).click();
   await expect(page.getByText("To Priya Shah, priya@northwind.com")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("Based on your Q4 notes.")).toBeVisible();
-  await expect(page.getByText("Needs a date")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Send on Mail/ })).toBeDisabled();
+  // The open draft says why Send is off; the row's "Needs a date" tag is for when it is closed.
+  const send = page.getByRole("button", { name: /Send on Mail/ });
+  await expect(send).toBeDisabled();
+  await expect(send).toHaveAccessibleDescription("Fill in [date] before you send.");
+  await expect(page.getByText("Fill in [date] before you send.")).toBeVisible();
+  await expect(page.getByText("Needs a date")).toHaveCount(0);
+  const draftBox = page.getByLabel("Your reply, drafted by your agent");
+  expect(await draftBox.evaluate((el) => getComputedStyle(el.parentElement!).borderTopColor))
+    .toBe(await page.evaluate(() => { const d = document.createElement("div"); d.style.color = "var(--warning)"; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; }));
   await expect(page.getByText("Design review")).toBeVisible();
   await expect(page.getByText(/In \d+ min/)).toBeVisible();
   await expect(page.getByText("Check Q4 numbers every Monday morning")).toBeVisible();
@@ -144,14 +151,21 @@ test("home drafts, gap editing, send, keyboard, skip, and prepare", async ({ pag
   await expect(tomBtn).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByText("To Tom Lee, tom@northwind.com")).toBeVisible();
+  await expect(priyaBtn).toContainText("Needs a date");
+  await expect(page.getByText("Fill in [date] before you send.")).toHaveCount(0);
   await page.keyboard.press("k");
   await expect(priyaBtn).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByText("To Priya Shah, priya@northwind.com")).toBeVisible();
 
-  // Fill the [date] gap -> Send enables -> ⌘Enter sends
-  const draftBox = page.getByLabel("Your reply, drafted by your agent");
-  await draftBox.fill("Hi Priya, I can send the Q4 numbers on Tuesday.");
+  // Go to the gap selects [date], so typing replaces it -> Send enables
+  await page.getByRole("button", { name: "Go to the gap" }).click();
+  await expect(draftBox).toBeFocused();
+  expect(await draftBox.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe("[date]");
+  await page.keyboard.type("Tuesday");
+  await expect(draftBox).toHaveValue("Hi Priya, I can send the Q4 numbers on Tuesday.");
+  await expect(page.getByText("Fill in [date] before you send.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Go to the gap" })).toHaveCount(0);
   await expect(page.getByText("Draft ready").first()).toBeVisible();
   await expect(page.getByRole("button", { name: /Send on Mail/ })).toBeEnabled();
   await page.getByRole("button", { name: /Send on Mail/ }).click();

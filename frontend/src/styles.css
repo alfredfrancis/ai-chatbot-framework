@@ -302,6 +302,9 @@ details.tools ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; color: 
 .home-to, .home-basis { margin: 0; font-size: 13px; line-height: 18px; }
 .home-draft { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); }
 .home-draft:focus-within { border-color: var(--border-strong); }
+.home-draft.has-gap, .home-draft.has-gap:focus-within { border-color: var(--warning); }
+.home-gap { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+.home-gap p { margin: 0; font-size: 14px; line-height: 20px; color: var(--warning); }
 .home-draft label { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; line-height: 18px; font-weight: 500; color: var(--text-faint); }
 .home-draft label .mark { color: var(--brand-signal); display: inline-flex; }
 .home-draft textarea { display: block; width: 100%; margin-top: var(--space-1); padding: 0; border: 0; background: none; color: var(--text);
