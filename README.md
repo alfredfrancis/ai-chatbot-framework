@@ -475,6 +475,10 @@ Hugging Face. **Connect** writes the entry into your configuration; **Sign in** 
 It also lists **Parallel Search** (web search and page reading for the agent, a better choice than opening
 Google in the browser, which blocks automated visits). It works without an account; **Connect** asks for an
 optional Parallel API key, which raises its rate limits and is sent as `Authorization: Bearer <key>`.
+It also lists **Floo** (build and run production web apps with your agent: hosting, Postgres, auth,
+scheduled jobs and storage, managed through MCP). **Connect** asks for an optional Floo API key, sent as
+`Authorization: Bearer <key>`; you can also sign in with OAuth instead. Floo's MCP guide:
+https://getfloo.com/docs/guides/mcp
 To add your own (or override a built-in one by `id`), point `ACF_MCP_PRESETS_FILE` at a JSON file. Add
 `token_header` (and `token_prefix`, `token_label`) for an app that takes an API key:
 
