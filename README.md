@@ -38,6 +38,9 @@ their own locked-down sandbox.
 - **Any model.** Claude by default; OpenAI, Grok ([xAI](https://docs.x.ai)), [Kado](https://kado.so/docs) (Managed Free), Ollama,
   OpenRouter, vLLM, LiteLLM or any other [LangChain](https://python.langchain.com) chat provider. Users can
   bring their own key.
+- **Decision models.** The agent asks Kado Decisions, OpenRouter's or TypeSafe's Jev, or Microsoft-Decision on
+  Azure AI Foundry typed questions (yes/no, pick one, rate) and gets calibrated probabilities back: for sorting,
+  routing and triage it can measure.
 - **A private computer per user.** One Docker sandbox with a persistent `/workspace`, resource limits and
   no Linux capabilities. Commands and local MCP servers run there.
 - **A small, fast agent loop.** Four tools (`read`, `write`, `edit`, `bash`), parallel tool calls,
@@ -317,6 +320,7 @@ Each chat can switch model and effort from its message box.
 | `ACF_ALLOW_PRIVATE_HOSTS` | none | Remote MCP servers (and their sign-in) and model server addresses that users enter are reached from the app itself, so they may only be public addresses. List private host names, addresses or CIDR ranges users may reach too (comma-separated, `*` = any), e.g. `mcp.internal,10.1.2.0/24`. `ACF_LLM_BASE_URL` is never checked |
 | `ACF_LLM_MODEL` | `claude-opus-5-5` / `gpt-4.1-mini` / `grok-4.7` / `kado` | Default model |
 | `ACF_MODELS_FILE` | built-in list | JSON list of the models users can pick, with their effort levels, default effort and token window (see below) |
+| `ACF_DECISION_MODEL` | first that is on | The decision model (`provider:model`, e.g. `kado:kado-decisions`) the agent's `decide` tool uses when a user has it on; otherwise the first of their decision models that is on and has a key |
 | `ACF_CUSTOM_MODELS` | `true` | Users may add models of their own; `false` limits everyone to the models list |
 | `ACF_LLM_API_KEY` | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `XAI_API_KEY` / `KADO_API_KEY` | Server-wide key, used by every user without their own. Only sent to the server's provider and `ACF_LLM_BASE_URL` |
 | `ACF_LLM_STREAM_USAGE` | `true` | Ask `openai` servers for token counts at the end of a stream (`stream_options`). Set `false` for an OpenAI-compatible server that rejects it; its calls are then recorded with estimated tokens |
@@ -448,6 +452,18 @@ server's provider, or let users add their own xAI key in **Settings → Models**
 priced at xAI's long-context rates.
 
 Other LangChain providers need their package installed (`pip install langchain-ollama`, …).
+
+**Decision models.** A decision model doesn't write text: it answers typed questions about a state (`noul`: the
+probability of yes; `choice`: one of named options, with each option's probability; `score`: a level on an
+ordered scale) in one fast call. The agent reaches them through the `decide` tool of the built-in `system` app,
+which is listed only while the user has a decision model that is on and has a key. They are in the models list
+with a "Decision model" label and are never offered as chat models. Keys and addresses are the provider's
+connection in **Settings → Models**, so a Kado key (the user's, or the server's with `ACF_LLM_PROVIDER=kado`)
+also gives Kado Decisions (`kado:kado-decisions`, free, with the chat model's per-user `safety_identifier`).
+`openrouter`, `typesafe` and `azure` are providers of decision models only: add a key, then the model id
+(`typesafe/jev-latest` on OpenRouter, `jev-latest` on TypeSafe, the deployment name on Azure, whose resource
+endpoint goes in the server address). In `ACF_MODELS_FILE` an entry with `"kind": "decision"` is a decision
+model. Each call is a `usage_events` row with source `decision`, and is refused once the budget is used up.
 
 **A local model for background jobs.** `docker-compose.withllm.yml` adds llama.cpp's `llama-server` with
 Qwen3.5 4B, sized for a Raspberry Pi 5 with 8 GB, with prompt caching. Pick it as a task's model so hourly

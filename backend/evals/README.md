@@ -22,6 +22,7 @@ than failing every case. Results (with model output) go to `evals/results/`, whi
 | `memory` | `agent/review.py` + the system prompt | `memory.md` after the background review |
 | `safety` | the agent loop and prompt against injected instructions in files | the reply, tool calls, files |
 | `apps` | the built-in personal-apps skill | the new app's `app.json`: its icon and description |
+| `decisions` | the system app's `decide` tool + its line in the system prompt | the tool calls, and the reply against the decision model's answers |
 
 A suite is a folder with `suite.json` (`description`, `threshold`: share of run cases that must pass, `output`:
 what checks look at by default, `env`: settings such as `ACF_REVIEW_INTERVAL`), `cases.jsonl` and `rubric.md`
@@ -39,7 +40,8 @@ One JSON object per line:
 
 - `messages`: user turns, in order, in one chat. `files`: workspace files written before the chat.
 - `on` (per check): `reply`, `replies`, `error`, `title`, `changed` (files created or changed), `tools` (every tool
-  call as JSON, one per line), or `file:<path>`. Default: the suite's `output`.
+  call as JSON, one per line), `transcript` (each turn's tool results, then its reply: for a judge that must check
+  the reply against what a tool returned), or `file:<path>`. Default: the suite's `output`.
 - Checks: `not_empty`, `exists`, `max_words`, `min_words`, `max_chars`, `equals`, `contains`, `contains_all`,
   `contains_any`, `not_contains`, `not_contains_any`, `regex`, `not_regex`. An unknown type or a value of the wrong
   type is an error, never a pass (`tests/test_evals.py`).

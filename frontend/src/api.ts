@@ -151,6 +151,8 @@ export type ModelEntry = {
   custom: boolean;
   enabled: boolean;
   has_key: boolean;
+  /** "decision": answers the agent's typed questions (the `decide` tool); never a chat model. */
+  kind: "chat" | "decision";
 };
 /** The user's key and address for one provider. */
 export type ProviderEntry = { id: string; name: string; base_url: string; has_api_key: boolean; server: boolean };

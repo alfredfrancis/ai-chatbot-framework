@@ -99,7 +99,7 @@ class LLMConfig:
             context_window=models.window_for(user, key),
             user_id=user.id,
             billed=server_address and not own_key,
-            safety_identifier=_safety_identifier(user) if provider == "kado" else "",
+            safety_identifier=_safety_identifier(user) if provider in ("kado", "openrouter") else "",
             own_address=bool(base_url) and not server_address,
         )
 
@@ -130,7 +130,11 @@ class LLMConfig:
             choice = config.settings.subagent_fast_model or FAST_MODELS.get(self.provider) or self.model
         else:
             on = (
-                [m["id"] for m in models.user_models(user) if m["enabled"] and m["provider"] == self.provider]
+                [
+                    m["id"]
+                    for m in models.user_models(user)
+                    if m["enabled"] and m["provider"] == self.provider and m["kind"] == "chat"
+                ]
                 if user is not None
                 else []
             )
@@ -155,6 +159,8 @@ def make_model(cfg: LLMConfig) -> BaseChatModel:
         raise LLMError(f"No model set for provider '{cfg.provider}'. Choose one in Settings.")
     if not models.allowed(cfg.provider, cfg.model):
         raise LLMError(f"The model '{cfg.model}' is not available on this server. Choose another in Settings.")
+    if models.is_decision(cfg.key):
+        raise LLMError(f"'{cfg.model}' is a decision model: it answers questions, it can't chat. Choose another.")
     kwargs: dict[str, Any] = {"max_retries": 2}
     if cfg.api_key:
         kwargs["api_key"] = cfg.api_key

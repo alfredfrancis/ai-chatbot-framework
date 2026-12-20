@@ -271,6 +271,17 @@ in-process `MCPServer` bound to the user, which `McpHub` connects next to the us
 run. It goes through the same `.acf/mcp/` definitions and `mcp_call` as any app, so it adds no built-in
 tool. Other app features the agent should reach belong there as tools.
 
+Decision models are one of them: `decide` asks a decision model typed questions (`acf/decisions.py`). Kado,
+OpenRouter, TypeSafe and Azure Foundry share one request (`model`, `state`, `questions`, `assets`) and one answer
+(`answers.<name>.{noul | choice | score, confidence, probabilities, legend}`), so a provider is a row of
+`decisions.PROVIDERS` (path, key header, default address, the body field for the per-user id). The key and
+address come from `LLMConfig.for_user`, so the server's key only goes to the server's provider and address, and
+calls run in the API process: no key reaches the sandbox. A user's own address goes through `netguard`. The tool
+is registered when the hub connects, only while the user has a decision model that is on and has a key; a call
+checks the budget first and writes a `usage_events` row (source `decision`). A refusal is one sentence; the
+provider's body is never passed on. LangChain has no decision-model API, so this is the one model call outside
+`acf.llm.make_model`.
+
 ## Database migrations (`backend/acf/migrations/`)
 
 Alembic, run by `db.migrate()` on every start (`init_db`), on SQLite and PostgreSQL, or by the `acf-migrate`

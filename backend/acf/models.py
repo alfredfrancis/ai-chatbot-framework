@@ -6,6 +6,10 @@ The catalogue is the built-in list below, or the JSON list in ACF_MODELS_FILE, w
       "efforts": ["low", "medium", "high", "max"], "effort": "medium",
       "context_window": 200000, "max_context_window": 1000000}]
 
+`kind` is "chat" (the default) or "decision": a decision model answers typed questions with probabilities
+(acf.decisions, the agent's `decide` tool) and is never offered as a chat model. Models of a decision-only
+provider (DECISION_ONLY) are decision models.
+
 `efforts` are the effort levels the model accepts (none: it has no effort setting), `effort` the default.
 `context_window` is the token window the chat's context meter and compaction use (0 = the model's own, from
 LangChain's profile); users may set their own up to `max_context_window` (0 = no limit). Only models of
@@ -70,7 +74,13 @@ PROVIDER_NAMES = {
     "together": "Together",
     "perplexity": "Perplexity",
     "ollama": "Ollama",
+    "openrouter": "OpenRouter",
+    "typesafe": "TypeSafe",
+    "azure": "Azure AI Foundry",
 }
+# Providers ACF only reaches for decision models (acf.decisions): every model of theirs is a decision model.
+DECISION_ONLY = ("openrouter", "typesafe", "azure")
+KINDS = ("chat", "decision")
 
 
 @dataclass
@@ -82,6 +92,7 @@ class ModelInfo:
     effort: str = ""
     context_window: int = 0
     max_context_window: int = 0
+    kind: str = "chat"  # or "decision"
 
     @property
     def key(self) -> str:
@@ -97,6 +108,7 @@ BUILTIN = [
     ModelInfo("openai", "gpt-5-mini", "GPT-5 mini", _OPENAI_EFFORTS, "medium"),
     ModelInfo("openai", "gpt-4.1-mini", "GPT-4.1 mini"),
     ModelInfo("kado", "kado", "Kado"),
+    ModelInfo("kado", "kado-decisions", "Kado Decisions", kind="decision"),
     ModelInfo("xai", "grok-4.7", "Grok 4.7", _GROK_EFFORTS, "medium", context_window=500_000),
     ModelInfo("xai", "grok-4.3", "Grok 4.3", ["low", "medium"], "low", context_window=1_000_000),
 ]
@@ -140,6 +152,7 @@ PRICES = {
     "openai:gpt-5-mini": Price(250_000, 2_000_000, 25_000, 250_000),
     "openai:gpt-4.1-mini": Price(400_000, 1_600_000, 100_000, 400_000),
     "kado:kado": Price(0, 0, 0, 0),
+    "kado:kado-decisions": Price(0, 0, 0, 0),  # free on Managed Free, with its own daily allowance
     # xAI, from docs.grok.com/docs/models as of 2026-12-20. xAI caches by itself with no write premium, so a
     # cache write costs plain input. A prompt of 200K tokens or more bills every token at the higher rates.
     "xai:grok-4.7": Price(
@@ -183,15 +196,20 @@ def _load_file(path: str) -> list[ModelInfo]:
         effort = str(entry.get("effort") or (efforts[0] if efforts else ""))
         if effort and effort not in efforts:
             raise ValueError(f"Models file {path}: {entry['id']}: effort '{effort}' is not one of its efforts")
+        provider = str(entry["provider"])
+        kind = str(entry.get("kind") or ("decision" if provider in DECISION_ONLY else "chat"))
+        if kind not in KINDS or (provider in DECISION_ONLY and kind != "decision"):
+            raise ValueError(f"Models file {path}: {entry['id']}: kind must be chat or decision ({provider}: decision)")
         out.append(
             ModelInfo(
-                provider=str(entry["provider"]),
+                provider=provider,
                 id=str(entry["id"]),
                 name=str(entry.get("name") or ""),
                 efforts=efforts,
                 effort=effort,
                 context_window=int(entry.get("context_window") or 0),
                 max_context_window=int(entry.get("max_context_window") or 0),
+                kind=kind,
             )
         )
     return out
@@ -206,6 +224,8 @@ def catalogue() -> list[ModelInfo]:
 
 def _guess(provider: str, model_id: str) -> ModelInfo:
     """A model that isn't in the catalogue: effort levels of its family, if known."""
+    if provider in DECISION_ONLY:
+        return ModelInfo(provider, model_id, kind="decision")
     prefixes, efforts, effort = _EFFORT_FAMILIES.get(provider, ((), [], ""))
     if model_id.startswith(prefixes):
         return ModelInfo(provider, model_id, "", list(efforts), effort)
@@ -218,6 +238,10 @@ def info(key: str) -> ModelInfo:
         if m.provider == provider and m.id == model_id:
             return m
     return _guess(provider, model_id)
+
+
+def is_decision(key: str) -> bool:
+    return info(key).kind == "decision"
 
 
 def in_catalogue(provider: str, model_id: str) -> bool:
@@ -332,7 +356,7 @@ def allowed(provider: str, model_id: str) -> bool:
 def config_options(user: Any, model_key: str = "", effort: str = "") -> list[dict[str, Any]]:
     """ACP session config options for a chat: the model picker and, for models that have one, effort."""
     current = model_key or user_default(user)
-    listed = [m for m in user_models(user) if m["enabled"] or m["key"] == current]
+    listed = [m for m in user_models(user) if m["kind"] == "chat" and (m["enabled"] or m["key"] == current)]
     if not any(m["key"] == current for m in listed):
         listed.append({**asdict(info(current)), "key": current, "name": info(current).name or split(current)[1]})
     options = [

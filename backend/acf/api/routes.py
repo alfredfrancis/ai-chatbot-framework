@@ -760,6 +760,8 @@ def _check_model(key: str) -> None:
     _check_provider(provider)
     if not model_id.strip() or not models.allowed(provider, model_id):
         raise HTTPException(400, f"This server doesn't offer the model '{model_id}'.")
+    if models.is_decision(key):
+        raise HTTPException(400, f"'{model_id}' is a decision model: it answers your agent's questions, it can't chat.")
 
 
 @router.get("/settings")

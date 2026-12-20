@@ -35,6 +35,7 @@ A request for the model "missing-model" gets a 404, as a provider answers for an
 After a tool result it replies "Result: <tool output>".
 The Anthropic API reports input_tokens = request body size / 4 (OpenAI reports no usage, except for `cached:`).
 Both APIs stream (SSE) when the request asks for it; text is sent word by word.
+It also answers decision-model requests (Kado, OpenRouter, TypeSafe, Azure Foundry paths; see `_decisions`).
 
 Run standalone: python -m tests.fakes.fake_llm --port 9100
 """
@@ -389,6 +390,67 @@ async def _openai_stream(
         data = {"id": "chatcmpl-x", "object": "chat.completion.chunk", "model": "fake", "choices": [], "usage": usage}
         yield f"data: {json.dumps(data)}\n\n"
     yield "data: [DONE]\n\n"
+
+
+# ------------------------------------------------------------- Decision models
+
+
+def _decision_answer(q: dict[str, Any]) -> dict[str, Any]:
+    """noul: 0.85; choice: the first option, 0.9; score: the top level, 0.7 (the rest share what is left)."""
+    kind, criteria = q.get("type"), q.get("criteria")
+    if kind == "choice" and isinstance(criteria, dict):
+        names = list(criteria)
+        rest = round(0.1 / max(len(names) - 1, 1), 6)
+        probs = {n: (0.9 if i == 0 else rest) for i, n in enumerate(names)}
+        return {"type": "choice", "choice": names[0], "confidence": 0.9, "probabilities": probs}
+    if kind == "score" and isinstance(criteria, list):
+        top = len(criteria) - 1
+        rest = round(0.3 / max(top, 1), 6)
+        probs = {str(i): (0.7 if i == top else rest) for i in range(len(criteria))}
+        legend = {str(i): str(c) for i, c in enumerate(criteria)}
+        score = sum(i * p for i, p in enumerate(probs.values()))
+        return {"type": "score", "score": score, "confidence": 0.7, "legend": legend, "probabilities": probs}
+    return {"type": "noul", "noul": 0.85}
+
+
+async def _decisions(request: Request, api: str):
+    """Kado (/v1/decisions), OpenRouter (/api/v1/decisions), TypeSafe (/v1/systemone) and Azure Foundry
+    (/providers/microsoft/v1/systemone) share one request and answer shape. A state holding "fail:<status>"
+    answers with that status and a body the app must not pass on; "fail:garbage" answers 200 without answers;
+    the model "missing-model" gets a 404."""
+    body = await request.json()
+    REQUESTS.append({"api": api, "path": request.url.path, "headers": dict(request.headers), "body": body})
+    state = json.dumps(body.get("state"))
+    found = re.search(r"fail:(\w+)", state)
+    failure = "404" if body.get("model") == "missing-model" else found.group(1) if found else ""
+    if failure == "garbage":
+        return {"model": body.get("model"), "result": "not what you asked for"}
+    if failure:
+        error = {"message": "PROVIDER-SECRET-BODY upstream detail", "type": "error", "code": "x"}
+        return JSONResponse({"error": error}, status_code=int(failure))
+    answers = {name: _decision_answer(q) for name, q in (body.get("questions") or {}).items()}
+    usage = {"input_tokens": len(json.dumps(body)) // 4, "output_tokens": len(answers)}
+    return {"model": body.get("model"), "answers": answers, "usage": usage}
+
+
+@app.post("/v1/decisions")
+async def kado_decisions(request: Request):
+    return await _decisions(request, "kado")
+
+
+@app.post("/api/v1/decisions")
+async def openrouter_decisions(request: Request):
+    return await _decisions(request, "openrouter")
+
+
+@app.post("/v1/systemone")
+async def typesafe_decisions(request: Request):
+    return await _decisions(request, "typesafe")
+
+
+@app.post("/providers/microsoft/v1/systemone")
+async def azure_decisions(request: Request):
+    return await _decisions(request, "azure")
 
 
 @app.get("/_requests")

@@ -1,0 +1,5 @@
+{
+  "description": "Decision models (the system server's `decide` tool): the agent asks a decision model when the person wants things sorted, routed or rated with a measurable confidence, acts on its answers, and leaves it alone for writing and talk.",
+  "threshold": 0.8,
+  "output": "tools"
+}

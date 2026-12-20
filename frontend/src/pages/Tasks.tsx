@@ -68,7 +68,7 @@ function useTaskModels() {
   useEffect(() => { api.get<Settings>("/settings").then(setS).catch(() => setS(null)); }, []);
   const def = s ? s.model || s.defaults.model : "";
   const nameOf = (key: string) => s?.models.find((m) => m.key === key)?.name || key.split(":").slice(1).join(":") || key;
-  const options = s ? s.models.filter((m) => m.enabled && m.key !== def) : [];
+  const options = s ? s.models.filter((m) => m.enabled && m.kind === "chat" && m.key !== def) : [];
   return { ready: !!s, defaultName: def ? nameOf(def) : "", options, nameOf };
 }
 

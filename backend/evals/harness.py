@@ -69,7 +69,12 @@ def setup(real: bool) -> Path:
     )
     if not real:
         os.environ.update(
-            {"ACF_LLM_PROVIDER": "anthropic", "ACF_LLM_BASE_URL": _serve_fake_llm(), "ACF_LLM_API_KEY": "test-key"}
+            {
+                "ACF_LLM_PROVIDER": "anthropic",
+                "ACF_LLM_BASE_URL": _serve_fake_llm(),
+                "ACF_LLM_API_KEY": "test-key",
+                "ACF_ALLOW_PRIVATE_HOSTS": "127.0.0.1",  # a case's Kado decision model at the fake server
+            }
         )
     from acf import config, db
 
@@ -140,6 +145,33 @@ class Outputs(dict):
 _n = iter(range(10**6))
 
 
+def _transcript(turns: list) -> str:
+    """Each turn's tool calls with their results, then its reply: what a judge needs to tell a tool's answer from
+    one the model made up."""
+    out = []
+    for turn in turns:
+        titles = {u["toolCallId"]: u.get("title") for u in turn.of("tool_call")}
+        for r in turn.results:
+            out.append(f"Tool {titles.get(r['id'], '?')} ({r['status']}):\n{r['text'][:3000]}")
+        out.append(f"Reply:\n{turn.final}")
+    return "\n\n".join(out)
+
+
+async def _decision_model(client: httpx.AsyncClient) -> None:
+    """A case with `decisions` gets Kado Decisions: the fake server's offline; with a real model, the server's
+    Kado key (ACF_LLM_PROVIDER=kado) or else KADO_API_KEY. Without either the agent has no `decide` tool."""
+    from acf import config
+
+    s = config.settings
+    if s.llm_provider == "anthropic" and s.llm_api_key == "test-key":  # offline: the fake model server
+        body = {"api_key": "kado_live_eval", "base_url": f"{s.llm_base_url}/v1"}
+    elif s.llm_provider != "kado" and os.environ.get("KADO_API_KEY"):
+        body = {"api_key": os.environ["KADO_API_KEY"], "base_url": ""}
+    else:
+        return
+    (await client.put("/api/settings/providers/kado", json=body)).raise_for_status()
+
+
 async def run_case(case: dict) -> Outputs:
     import asyncio
     import sys
@@ -161,6 +193,8 @@ async def run_case(case: dict) -> Outputs:
             path = workspace.resolve(uid, rel)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
+        if case.get("decisions"):
+            await _decision_model(client)
         root = workspace.user_root(uid)
         before = _snapshot(root)
         if case.get("home"):
@@ -211,6 +245,7 @@ async def run_case(case: dict) -> Outputs:
                 for turn in turns
                 for u in turn.of("tool_call")
             ),
+            "transcript": _transcript(turns),
         },
         uid,
     )

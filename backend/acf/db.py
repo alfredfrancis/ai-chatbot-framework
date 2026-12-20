@@ -358,7 +358,8 @@ class UsageEvent(Base):
     org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), default=ORG_ID, server_default="1")
     user_id: Mapped[int] = mapped_column(Integer)
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    source: Mapped[str] = mapped_column(String(20))  # chat | subagent | task | review | title | compaction | home
+    # chat | subagent | task | review | title | compaction | home | decision
+    source: Mapped[str] = mapped_column(String(20))
     chat_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     provider: Mapped[str] = mapped_column(String(64))
