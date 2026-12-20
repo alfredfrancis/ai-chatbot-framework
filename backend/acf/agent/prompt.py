@@ -99,8 +99,14 @@ Changes you make to context.md, memory.md or skills reach these instructions in 
 APPS = """<connected apps>
 Use these tools of the user's connected apps with the mcp_call tool. Before the first call to a tool, \
 read .acf/mcp/<server>/<tool>.json with read for its arguments.
-{lines}
+{lines}{decide}
 </connected apps>"""
+
+# Only while the system app lists `decide` (the user has a decision model with a key: acf.decisions).
+DECIDE = """
+When the user wants things sorted, routed, rated or checked (which team, how urgent, how likely, does this \
+photo show it), above all with a probability or how sure you are, ask a decision model with the system app's \
+decide tool, several questions in one call, and answer from its numbers: never make up a probability."""
 
 
 PROJECT = """<project id="{id}" name="{name}">
@@ -172,6 +178,10 @@ def _memory(user_id: int) -> tuple[str, str]:
     return mem, used
 
 
+def _decide(apps: dict[str, list[str]]) -> str:
+    return DECIDE if "decide" in apps.get("system", []) else ""
+
+
 def sections(
     user_id: int,
     apps: dict[str, list[str]],
@@ -192,7 +202,7 @@ def sections(
         ("instructions", BASE.format(limit=config.settings.memory_limit)),
         ("context", f'\n\n<context file="context.md">\n{ctx or "(empty)"}\n</context>'),
         ("skills", f"\n\n<skills>\n{skill_lines or '(none yet)'}\n</skills>"),
-        ("apps", f"\n\n{APPS.format(lines=app_lines)}" if apps else ""),
+        ("apps", f"\n\n{APPS.format(lines=app_lines, decide=_decide(apps))}" if apps else ""),
         ("project", f"\n\n{_project(project)}" if project else ""),
         ("app", f"\n\n{_app(*app)}" if app else ""),
         ("memory", f'\n\n<memory file="memory.md" used="{used}">\n{mem or "(empty)"}\n</memory>'),

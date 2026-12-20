@@ -4,6 +4,9 @@ A closer look at what AI Chatbot Framework does. The [README](../README.md) has 
 
 - **Any model through LangChain** – Claude (default), OpenAI, Grok (xAI), [Kado](https://kado.so/docs) (Managed Free),
   any OpenAI-compatible server (Ollama, OpenRouter, vLLM, LiteLLM) or any other LangChain chat provider.
+- **Decision models** – the agent's `decide` tool (on the built-in `system` app) asks a decision model typed
+  questions (yes/no, pick one, rate) and gets calibrated probabilities: Kado Decisions with the Kado key you
+  already have, OpenRouter's decision models, TypeSafe's Jev, or Microsoft-Decision on Azure AI Foundry.
 - **Model settings like Cursor** – a key per provider, a model list with on/off switches and models of your own,
   a token window per model, and a default model and effort; each chat picks its model and effort in the message
   box. Operators set the allowed models, their effort levels and windows (`ACF_MODELS_FILE`, `ACF_CUSTOM_MODELS`).

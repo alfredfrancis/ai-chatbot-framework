@@ -11,7 +11,10 @@ def _env(name: str, default: str = "") -> str:
     return os.environ.get(f"ACF_{name}", default)
 
 
-DEFAULT_PROVIDERS = "anthropic,openai,kado,google_genai,mistralai,groq,deepseek,xai,fireworks,together,perplexity"
+DEFAULT_PROVIDERS = (
+    "anthropic,openai,kado,google_genai,mistralai,groq,deepseek,xai,fireworks,together,perplexity,"
+    "openrouter,typesafe,azure"  # the last three for decision models only (acf.decisions)
+)
 
 
 def _default_api_key() -> str:
@@ -91,6 +94,9 @@ class Settings:
     # Ask OpenAI-compatible servers for token counts at the end of a stream (stream_options); false for a
     # server that rejects it. Without counts the spending ledger estimates them.
     llm_stream_usage: bool = field(default_factory=lambda: _env("LLM_STREAM_USAGE", "true").strip().lower() != "false")
+    # The decision model the agent's `decide` tool uses ("provider:model", e.g. "kado:kado-decisions") when a user
+    # has it on. Unset, or off for them: the first of their decision models that is on and has a key.
+    decision_model: str = field(default_factory=lambda: _env("DECISION_MODEL").strip())
     # Users may add models of their own to their list; false limits everyone to the models above.
     custom_models: bool = field(default_factory=lambda: _env("CUSTOM_MODELS", "true").strip().lower() != "false")
     # The model's context window in tokens, for the chat's context meter (0 = the model's own, from

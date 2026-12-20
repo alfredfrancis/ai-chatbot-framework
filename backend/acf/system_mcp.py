@@ -13,15 +13,16 @@ import asyncio
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 from pydantic import Field
 
-from acf import scheduler
-from acf.db import Task, session_scope
+from acf import decisions, scheduler
+from acf.db import Task, User, session_scope
+from acf.llm import LLMConfig
 
 NAME = "system"
 _runs: set[asyncio.Task] = set()  # keep started runs referenced until they finish
@@ -54,6 +55,26 @@ Model = Annotated[
     ),
 ]
 
+State = Annotated[
+    str | dict[str, Any] | list[Any],
+    Field(description="What the questions are about: text, or JSON. Refer to an image as image:<file name>."),
+]
+Questions = Annotated[
+    dict[str, dict[str, Any]],
+    Field(
+        description="Named questions, all answered about the same state. Each is one of "
+        '{"type": "noul", "instructions": "<yes/no question>"} (answer: the probability of yes, 0 to 1); '
+        '{"type": "choice", "instructions": "…", "criteria": {"<option>": "<when it applies>", …}} '
+        "(answer: the choice, its confidence and every option's probability); "
+        '{"type": "score", "instructions": "…", "criteria": ["<lowest level>", …, "<highest level>"]} '
+        "(answer: a score from 0 to the top level's index, weighted by probability, with a legend)."
+    ),
+]
+Images = Annotated[
+    list[str],
+    Field(max_length=decisions.MAX_IMAGES, description="Workspace paths of png or jpeg images the state refers to"),
+]
+
 _READ = ToolAnnotations(read_only_hint=True, destructive_hint=False)
 _WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False)
 _DELETE = ToolAnnotations(read_only_hint=False, destructive_hint=True)
@@ -69,7 +90,7 @@ def _invalid_as_error() -> Iterator[None]:
 
 
 def server(user_id: int) -> MCPServer:
-    mcp = MCPServer(NAME, instructions="Features of AI Chatbot Framework: scheduled tasks.")
+    mcp = MCPServer(NAME, instructions="Features of AI Chatbot Framework: scheduled tasks, decision models.")
 
     def own(db, task_id: int) -> Task:
         task = db.get(Task, task_id)
@@ -157,4 +178,46 @@ def server(user_id: int) -> MCPServer:
         run.add_done_callback(_runs.discard)
         return f"Started task {task_id}. Its result appears in a new chat and on the Tasks page."
 
+    _decision_tool(mcp, user_id)
     return mcp
+
+
+def _user(user_id: int) -> User | None:
+    with session_scope() as db:
+        user = db.get(User, user_id)
+        if user is not None:
+            db.expunge(user)
+        return user
+
+
+def _decision_tool(mcp: MCPServer, user_id: int) -> None:
+    """`decide`, listed only while the user has a decision model that is on and has a key (read at connect: a hub
+    lives for one run, so a key added in Settings counts from the next message)."""
+    user = _user(user_id)
+    on = decisions.available(user) if user is not None else []
+    if not on:
+        return
+    default = decisions.pick(user)
+    others = [m for m in on if m != default]
+    choice = f" Others you may pass as `model`: {', '.join(others)}." if others else ""
+
+    @mcp.tool(annotations=_READ, description=_DECIDE.format(default=default, choice=choice))
+    async def decide(state: State, questions: Questions, images: Images | None = None, model: str | None = None) -> str:
+        current = _user(user_id)
+        if current is None:
+            raise ToolError("This account no longer exists.")
+        try:
+            key = decisions.pick(current, model or "")
+            assets = decisions.images(user_id, images) if images else None
+            answer = await decisions.decide(LLMConfig.for_user(current, key), state, questions, assets)
+        except decisions.DecisionError as e:
+            raise ToolError(str(e)) from e
+        return json.dumps(answer, indent=2)
+
+
+_DECIDE = """Ask a decision model typed questions about a state and get calibrated probabilities back, not text. Use
+it to classify, route, triage, rank or grade (which team, is this urgent, how severe, does this photo show damage)
+when a consistent, measurable answer matters more than an explanation; ask several questions in one call. It
+answers only what is asked and gives no reasons. Treat a noul of 0.9 or more (0.1 or less) or a confidence of 0.9
+or more as settled; between 0.5 and 0.9 is a lean worth checking; a choice whose top two options are close is a
+tie. It uses {default} unless you pass `model`.{choice}"""

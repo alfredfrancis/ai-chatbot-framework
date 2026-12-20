@@ -185,7 +185,7 @@ function Defaults({ s, onSaved }: { s: Settings; onSaved: Update }) {
             <label htmlFor="default-model">Default model</label>
             <select id="default-model" className="input" value={choice.model} onChange={(e) => save(e.target.value, choice.effort)}>
               <option value="">{serverDefault} (server default)</option>
-              {s.models.filter((m) => m.enabled && m.key !== s.defaults.model).map((m) => <option key={m.key} value={m.key}>{m.name}</option>)}
+              {s.models.filter((m) => m.enabled && m.kind === "chat" && m.key !== s.defaults.model).map((m) => <option key={m.key} value={m.key}>{m.name}</option>)}
             </select>
           </div>
           <div className="field">
@@ -210,6 +210,7 @@ function ModelRow({ m, s, onSaved }: { m: ModelEntry; s: Settings; onSaved: Upda
   const [window, setWindow] = useState(m.window && m.window !== m.context_window ? String(m.window) : "");
   const { error, run } = useStatus();
   const isDefault = m.key === (s.model || s.defaults.model);
+  const decision = m.kind === "decision";
   const toggle = (enabled: boolean) => run(async () => onSaved(await api.patch<Settings>("/settings/models", { key: m.key, enabled })));
   const saveWindow = (e: FormEvent) => {
     e.preventDefault();
@@ -225,9 +226,15 @@ function ModelRow({ m, s, onSaved }: { m: ModelEntry; s: Settings; onSaved: Upda
         <div className="title row-flex wrap">
           {m.name}
           {isDefault && <span className="badge plain">Default</span>}
+          {decision && <span className="badge plain">Decision model</span>}
           {m.custom && <span className="badge plain">Added by you</span>}
         </div>
-        {(m.name !== m.id || m.window > 0) && (
+        {decision ? (
+          <div className="meta">
+            {m.name !== m.id && <><span className="mono">{m.id}</span> · </>}
+            Answers your agent's yes-or-no, pick-one and rating questions with probabilities
+          </div>
+        ) : (m.name !== m.id || m.window > 0) && (
           <div className="meta">
             {m.name !== m.id && <span className="mono">{m.id}</span>}
             {m.name !== m.id && m.window > 0 && " · "}
@@ -236,10 +243,14 @@ function ModelRow({ m, s, onSaved }: { m: ModelEntry; s: Settings; onSaved: Upda
         )}
       </div>
       <div className="side">
-        <button type="button" className={`btn ghost sm${open ? " on" : ""}`} aria-expanded={open} aria-label={`Options for ${m.name}`} onClick={() => setOpen(!open)}>Options</button>
+        {decision ? (
+          m.custom && <button type="button" className="btn ghost sm" aria-label={`Remove ${m.name}`} onClick={remove}>Remove</button>
+        ) : (
+          <button type="button" className={`btn ghost sm${open ? " on" : ""}`} aria-expanded={open} aria-label={`Options for ${m.name}`} onClick={() => setOpen(!open)}>Options</button>
+        )}
         <Toggle label={`Use ${m.name}`} checked={m.enabled} onChange={toggle} />
       </div>
-      {open && (
+      {open && !decision && (
         <form className="row-panel" onSubmit={saveWindow} aria-label={`${m.name} options`}>
           <div className="field">
             <label htmlFor={`window-${m.key}`}>Token window</label>
@@ -262,6 +273,16 @@ function ModelRow({ m, s, onSaved }: { m: ModelEntry; s: Settings; onSaved: Upda
   );
 }
 
+/** Per provider: where to get a key, the address placeholder, and an example model id. */
+const PROVIDER_HELP: Record<string, { key: string; url: string; model: string }> = {
+  openai: { key: "", url: "http://localhost:11434/v1", model: "Another model id, e.g. llama3.1:8b" },
+  kado: { key: "Get a Managed Free key at kado.so.", url: "https://api.kado.so/v1", model: "Another model id, e.g. kado-overflow" },
+  xai: { key: "Get a Grok API key at console.x.ai.", url: "https://api.x.ai/v1", model: "Another model id, e.g. grok-4.6" },
+  openrouter: { key: "For OpenRouter's decision models. Get a key at openrouter.ai.", url: "https://openrouter.ai/api/v1", model: "A decision model id, e.g. typesafe/jev-latest" },
+  typesafe: { key: "For Jev, TypeSafe's decision model. Get a key at typesafe.ai.", url: "https://api.typesafe.ai", model: "A decision model id, e.g. jev-latest" },
+  azure: { key: "For Microsoft-Decision on Azure AI Foundry: the key of your Foundry resource.", url: "https://<resource>.services.ai.azure.com", model: "Your decision model's deployment name" },
+};
+
 /** A provider: its key (the user's, or the server's), and its models. */
 function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: Settings; onSaved: Update; startOpen?: boolean }) {
   const [editing, setEditing] = useState(startOpen);
@@ -273,6 +294,7 @@ function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: S
   const add = useStatus();
   useEffect(() => setBaseUrl(p.base_url), [p.base_url]);
   const models = s.models.filter((m) => m.provider === p.id);
+  const help = PROVIDER_HELP[p.id] ?? { key: "", url: "", model: "" };
   // The server's key only goes to the server's own provider and address.
   const serverKey = s.defaults.has_api_key && p.id === s.defaults.provider && ["", trim(s.defaults.base_url)].includes(trim(baseUrl));
   const ready = p.has_api_key || serverKey;
@@ -313,19 +335,18 @@ function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: S
               <span className="hint">
                 {!p.has_api_key && !serverKey && s.defaults.has_api_key && p.id === s.defaults.provider
                   ? "The server's key only works with its own model provider and address. Add your own key for this one."
-                  : p.id === "kado"
-                    ? "Get a Managed Free key at kado.so. Stored encrypted, and only ever sent to this provider."
-                    : p.id === "xai"
-                      ? "Get a Grok API key at console.x.ai. Stored encrypted, and only ever sent to this provider."
-                      : "Stored encrypted, and only ever sent to this provider."}
+                  : `${help.key ? `${help.key} ` : ""}Stored encrypted, and only ever sent to this provider.`}
               </span>
             </div>
-            {advanced || p.id === "openai" ? (
+            {advanced || p.id === "openai" || p.id === "azure" ? (
               <div className="field">
-                <label htmlFor={`url-${p.id}`}>{p.name} server address <span className="hint">(optional)</span></label>
+                <label htmlFor={`url-${p.id}`}>{p.name} server address {p.id !== "azure" && <span className="hint">(optional)</span>}</label>
                 <input id={`url-${p.id}`} className="input mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder={p.id === "openai" ? "http://localhost:11434/v1" : p.id === "kado" ? "https://api.kado.so/v1" : p.id === "xai" ? "https://api.x.ai/v1" : "https://…"} />
-                <span className="hint">{p.id === "openai" ? "For any OpenAI-compatible server: Ollama, OpenRouter, vLLM, LiteLLM. " : ""}Leave empty for the provider's own.</span>
+                  placeholder={help.url || "https://…"} />
+                <span className="hint">
+                  {p.id === "openai" ? "For any OpenAI-compatible server: Ollama, OpenRouter, vLLM, LiteLLM. " : ""}
+                  {p.id === "azure" ? "Your Foundry resource's endpoint." : "Leave empty for the provider's own."}
+                </span>
               </div>
             ) : (
               <button type="button" className="btn ghost sm self-start" onClick={() => setAdvanced(true)}>Use a custom server address</button>
@@ -343,7 +364,7 @@ function Provider({ p, s, onSaved, startOpen = false }: { p: ProviderEntry; s: S
       {s.custom_models && (
         <form className="lrow add-model" onSubmit={addModel} aria-label={`Add a model to ${p.name}`}>
           <label className="sr-only" htmlFor={`new-${p.id}`}>New {p.name} model id</label>
-          <input id={`new-${p.id}`} className="input mono" placeholder={p.id === "openai" ? "Another model id, e.g. llama3.1:8b" : p.id === "kado" ? "Another model id, e.g. kado-overflow" : p.id === "xai" ? "Another model id, e.g. grok-4.6" : "Another model id"}
+          <input id={`new-${p.id}`} className="input mono" placeholder={help.model || "Another model id"}
             value={modelId} onChange={(e) => setModelId(e.target.value)} />
           <button className="btn sm" type="submit" disabled={!modelId.trim()}>Add model</button>
           {add.error && <div className="banner full-basis" role="alert">{add.error}</div>}
