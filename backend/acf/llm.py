@@ -24,8 +24,11 @@ from acf import config, models, netguard, telemetry, usage
 from acf.prices import Tokens
 
 # What "fast" means for a sub-agent, per provider (ACF_SUBAGENT_FAST_MODEL overrides it).
-FAST_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-4.1-mini"}
+FAST_MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-4.1-mini", "xai": "grok-4.3"}
 KADO_BASE_URL = "https://api.kado.so/v1"
+XAI_BASE_URL = "https://api.x.ai/v1"
+# Providers reached through LangChain's OpenAI client at their OpenAI-compatible address.
+OPENAI_COMPATIBLE = {"kado": KADO_BASE_URL, "xai": XAI_BASE_URL}
 
 
 # Sent instead of a key when the user has none for their own provider or server.
@@ -174,7 +177,13 @@ def make_model(cfg: LLMConfig) -> BaseChatModel:
         kwargs["stream_usage"] = True
         if cfg.safety_identifier:
             kwargs["extra_body"] = {"safety_identifier": cfg.safety_identifier}
-    provider = "openai" if cfg.provider == "kado" else cfg.provider
+    elif cfg.provider == "xai":  # Grok, through xAI's OpenAI-compatible Chat Completions API
+        kwargs["base_url"] = cfg.base_url or XAI_BASE_URL
+        kwargs["timeout"] = 600
+        kwargs["stream_usage"] = True
+        if cfg.effort:
+            kwargs["reasoning_effort"] = cfg.effort
+    provider = "openai" if cfg.provider in OPENAI_COMPATIBLE else cfg.provider
     try:
         return init_chat_model(cfg.model, model_provider=provider, **kwargs)
     except ImportError as e:
@@ -184,9 +193,9 @@ def make_model(cfg: LLMConfig) -> BaseChatModel:
 
 
 def system_message(provider: str, *parts: str) -> SystemMessage:
-    """System prompt as a plain string for OpenAI-compatible gateways like Kado, or with cache_control
-    blocks where providers support it."""
-    if provider == "kado":
+    """System prompt as a plain string for OpenAI-compatible providers like Kado and xAI (xAI caches the
+    prompt prefix by itself), or with cache_control blocks where providers support it."""
+    if provider in OPENAI_COMPATIBLE:
         return SystemMessage(content="".join(parts))
     blocks: list[dict[str, Any]] = [{"type": "text", "text": parts[0], "cache_control": {"type": "ephemeral"}}]
     blocks.extend({"type": "text", "text": p} for p in parts[1:] if p)

@@ -22,11 +22,12 @@ def _default_api_key() -> str:
         "anthropic": "ANTHROPIC_API_KEY",
         "openai": "OPENAI_API_KEY",
         "kado": "KADO_API_KEY",
+        "xai": "XAI_API_KEY",
     }
     if env_name := env_by_provider.get(provider):
         if k := os.environ.get(env_name, ""):
             return k
-    if provider == "kado":
+    if provider in ("kado", "xai"):  # never send another provider's key to these
         return ""
     return os.environ.get("ANTHROPIC_API_KEY", "") or os.environ.get("OPENAI_API_KEY", "")
 

@@ -355,6 +355,7 @@ def test_the_fallback_price_is_the_dearest_known_one(opus_override):
     assert prices.fallback_price("anthropic") == models.PRICES[FABLE]
     assert prices.fallback_price("openai") == models.PRICES["openai:gpt-5"]
     everyone = [*models.PRICES.values(), opus_override]
+    everyone += [p.long.rates for p in everyone if p.long]  # long-prompt rates count too
     assert prices.fallback_price("ollama") == Price(
         max(p.input for p in everyone),
         max(p.output for p in everyone),
