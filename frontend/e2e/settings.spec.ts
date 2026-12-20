@@ -61,6 +61,37 @@ test("configure and chat with Kado Managed Free", async ({ page }) => {
   await expect(lastAssistant(page)).toContainText("Result: via-kado");
 });
 
+test("configure and chat with Grok (xAI)", async ({ page }) => {
+  await signUp(page);
+  await openSettings(page, "Models");
+  const xai = page.getByRole("region", { name: "xAI" });
+  await expect(xai).toContainText("No API key");
+  await expect(xai.getByRole("switch", { name: "Use Grok 4.7", exact: true })).not.toBeChecked();
+  await expect(xai.getByRole("switch", { name: "Use Grok 4.3", exact: true })).not.toBeChecked();
+  await xai.getByRole("button", { name: "Add key" }).click();
+  const key = xai.getByRole("form", { name: "xAI key" });
+  await expect(key).toContainText("console.x.ai");
+  await key.getByLabel("xAI API key").fill("xai-e2e-test-key");
+  await key.getByRole("button", { name: "Use a custom server address" }).click();
+  await expect(key.getByLabel(/xAI server address/)).toHaveAttribute("placeholder", "https://api.x.ai/v1");
+  await key.getByLabel(/xAI server address/).fill(`http://127.0.0.1:${PORTS.llm}/v1`);
+  await key.getByRole("button", { name: "Save xAI key" }).click();
+  await expect(xai.getByRole("status")).toHaveText("Saved");
+  await expect(xai).toContainText("Your key is saved");
+  await expect(xai.getByRole("switch", { name: "Use Grok 4.7", exact: true })).toBeChecked();
+
+  await page.getByLabel("Default model", { exact: true }).selectOption("xai:grok-4.7");
+  await expect(page.getByRole("region", { name: "New chats" }).getByRole("status")).toHaveText("Saved");
+  await shot(page, "12d-settings-xai");
+
+  await nav(page).getByRole("link", { name: "New chat" }).click();
+  await expect(page.getByLabel("Model", { exact: true })).toHaveValue("xai:grok-4.7");
+  await say(page, "show model");
+  await expect(lastAssistant(page)).toContainText("grok-4.7");
+  await say(page, "run: echo via-grok");
+  await expect(lastAssistant(page)).toContainText("Result: via-grok");
+});
+
 test("only providers the server offers can be chosen", async ({ page }) => {
   await signUp(page);
   await openSettings(page, "Models");

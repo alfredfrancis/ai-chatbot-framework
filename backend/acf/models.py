@@ -31,6 +31,7 @@ MIN_WINDOW = 1000
 
 _CLAUDE_EFFORTS = ["low", "medium", "high", "max"]
 _OPENAI_EFFORTS = ["minimal", "low", "medium", "high"]
+_GROK_EFFORTS = ["low", "medium", "high", "xhigh"]  # grok-4.6 and newer; reasoning can't be turned off
 # What people see for each effort level: how long the model thinks, in plain words.
 EFFORT_NAMES = {
     "minimal": "Fastest",
@@ -54,6 +55,7 @@ _EFFORT_FAMILIES = {
         "medium",
     ),
     "openai": (("gpt-5", "o3", "o4"), _OPENAI_EFFORTS, "medium"),
+    "xai": (("grok-4.6", "grok-4.7"), _GROK_EFFORTS, "medium"),
 }
 PROVIDER_NAMES = {
     "anthropic": "Anthropic",
@@ -95,8 +97,10 @@ BUILTIN = [
     ModelInfo("openai", "gpt-5-mini", "GPT-5 mini", _OPENAI_EFFORTS, "medium"),
     ModelInfo("openai", "gpt-4.1-mini", "GPT-4.1 mini"),
     ModelInfo("kado", "kado", "Kado"),
+    ModelInfo("xai", "grok-4.7", "Grok 4.7", _GROK_EFFORTS, "medium", context_window=500_000),
+    ModelInfo("xai", "grok-4.3", "Grok 4.3", ["low", "medium"], "low", context_window=1_000_000),
 ]
-DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "gpt-4.1-mini", "kado": "kado"}
+DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "openai": "gpt-4.1-mini", "kado": "kado", "xai": "grok-4.7"}
 
 
 @dataclass(frozen=True)
@@ -136,6 +140,22 @@ PRICES = {
     "openai:gpt-5-mini": Price(250_000, 2_000_000, 25_000, 250_000),
     "openai:gpt-4.1-mini": Price(400_000, 1_600_000, 100_000, 400_000),
     "kado:kado": Price(0, 0, 0, 0),
+    # xAI, from docs.grok.com/docs/models as of 2026-12-20. xAI caches by itself with no write premium, so a
+    # cache write costs plain input. A prompt of 200K tokens or more bills every token at the higher rates.
+    "xai:grok-4.7": Price(
+        2_000_000,
+        6_000_000,
+        500_000,
+        2_000_000,
+        long=LongPrice(199_999, Price(4_000_000, 12_000_000, 1_000_000, 4_000_000)),
+    ),
+    "xai:grok-4.3": Price(
+        1_250_000,
+        2_500_000,
+        200_000,
+        1_250_000,
+        long=LongPrice(199_999, Price(2_500_000, 5_000_000, 400_000, 2_500_000)),
+    ),
 }
 
 

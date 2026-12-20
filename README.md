@@ -35,7 +35,7 @@ their own locked-down sandbox.
 
 ## Features
 
-- **Any model.** Claude by default; OpenAI, [Kado](https://kado.so/docs) (Managed Free), Ollama,
+- **Any model.** Claude by default; OpenAI, Grok ([xAI](https://docs.x.ai)), [Kado](https://kado.so/docs) (Managed Free), Ollama,
   OpenRouter, vLLM, LiteLLM or any other [LangChain](https://python.langchain.com) chat provider. Users can
   bring their own key.
 - **A private computer per user.** One Docker sandbox with a persistent `/workspace`, resource limits and
@@ -312,19 +312,19 @@ Each chat can switch model and effort from its message box.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ACF_LLM_PROVIDER` | `anthropic` | Any LangChain provider id (`anthropic`, `openai`, `ollama`, `google_genai`, …) or `kado` (Managed Free) |
+| `ACF_LLM_PROVIDER` | `anthropic` | Any LangChain provider id (`anthropic`, `openai`, `ollama`, `google_genai`, …), `xai` (Grok) or `kado` (Managed Free) |
 | `ACF_LLM_PROVIDERS` | providers that take an API key | Providers users may choose (comma-separated, `*` = any). The server's own is always allowed |
 | `ACF_ALLOW_PRIVATE_HOSTS` | none | Remote MCP servers (and their sign-in) and model server addresses that users enter are reached from the app itself, so they may only be public addresses. List private host names, addresses or CIDR ranges users may reach too (comma-separated, `*` = any), e.g. `mcp.internal,10.1.2.0/24`. `ACF_LLM_BASE_URL` is never checked |
-| `ACF_LLM_MODEL` | `claude-opus-5-5` / `gpt-4.1-mini` / `kado` | Default model |
+| `ACF_LLM_MODEL` | `claude-opus-5-5` / `gpt-4.1-mini` / `grok-4.7` / `kado` | Default model |
 | `ACF_MODELS_FILE` | built-in list | JSON list of the models users can pick, with their effort levels, default effort and token window (see below) |
 | `ACF_CUSTOM_MODELS` | `true` | Users may add models of their own; `false` limits everyone to the models list |
-| `ACF_LLM_API_KEY` | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `KADO_API_KEY` | Server-wide key, used by every user without their own. Only sent to the server's provider and `ACF_LLM_BASE_URL` |
+| `ACF_LLM_API_KEY` | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `XAI_API_KEY` / `KADO_API_KEY` | Server-wide key, used by every user without their own. Only sent to the server's provider and `ACF_LLM_BASE_URL` |
 | `ACF_LLM_STREAM_USAGE` | `true` | Ask `openai` servers for token counts at the end of a stream (`stream_options`). Set `false` for an OpenAI-compatible server that rejects it; its calls are then recorded with estimated tokens |
 | `ACF_SECRET_KEY` | generated in `ACF_DATA_DIR/secret.key` | Encrypts API keys, MCP configs and OAuth tokens in the database. Required by the production stack |
 | `ACF_LLM_BASE_URL` | provider default | e.g. `http://localhost:11434/v1` with `openai` for Ollama |
 | `ACF_MAX_AGENT_STEPS` | `40` | Model calls per message (and per sub-agent) |
 | `ACF_SUBAGENTS` | `8` | Sub-agents of one run working at the same time; more wait their turn (`0` = no sub-agents) |
-| `ACF_SUBAGENT_FAST_MODEL` | provider's small model | The model a sub-agent gets when the agent asks for `fast` (Claude: `claude-haiku-5-5`, OpenAI: `gpt-4.1-mini`, others: the user's model) |
+| `ACF_SUBAGENT_FAST_MODEL` | provider's small model | The model a sub-agent gets when the agent asks for `fast` (Claude: `claude-haiku-5-5`, OpenAI: `gpt-4.1-mini`, Grok: `grok-4.3`, others: the user's model) |
 | `ACF_COMPACT_TOKENS` / `ACF_COMPACT_KEEP_TOKENS` | `120000` / `20000` | When to summarise old messages, and how much recent history to keep. A model with a token window set (models file or the user's settings) compacts at 80% of that window instead |
 | `ACF_CONTEXT_WINDOW` | model's own | Context window size (tokens) for the chat's context meter when the model has no token window set; default comes from LangChain's model profile, `128000` if unknown |
 | `ACF_MEMORY_LIMIT` | `4000` | Characters of `memory.md` (it goes into every prompt); the agent's writes past it are refused |
@@ -402,7 +402,7 @@ CIDRs). Invites, revokes, accepted invites and changes to the domains are in the
 ### Models
 
 The models users can pick come from a built-in list (Claude Opus/Sonnet/Haiku/Fable, GPT-5, GPT-5 mini,
-GPT-4.1 mini, Kado), or from `ACF_MODELS_FILE`, which replaces it:
+GPT-4.1 mini, Grok 4.7, Grok 4.3, Kado), or from `ACF_MODELS_FILE`, which replaces it:
 
 ```json
 [
@@ -414,7 +414,7 @@ GPT-4.1 mini, Kado), or from `ACF_MODELS_FILE`, which replaces it:
 ```
 
 `efforts` are the effort levels the model accepts (left out: no effort setting) and `effort` the default;
-effort goes to Claude as `output_config.effort` and to OpenAI as `reasoning_effort`. `context_window` is the
+effort goes to Claude as `output_config.effort` and to OpenAI and Grok as `reasoning_effort`. `context_window` is the
 token window the context meter and compaction use (left out: the model's own); users may set their own up to
 `max_context_window`. Only models of providers in `ACF_LLM_PROVIDERS` are offered. In a user's list, models
 whose provider has a key (theirs, or the server's for the server's own provider) start out on.
@@ -440,6 +440,12 @@ requests are approved automatically, while larger ones go to the **Settings → 
 in-app notifications and admin-log entries. While budgets are on, people can't use their own provider keys
 unless the owner allows it; a saved key stays saved but isn't used. `GET /api/budget/me` returns where the
 signed-in user stands.
+
+**Grok.** The `xai` provider talks to xAI's OpenAI-compatible API (`https://api.x.ai/v1`) through
+`langchain-openai`, so it needs no extra package. Set `ACF_LLM_PROVIDER=xai` and `XAI_API_KEY` to make it the
+server's provider, or let users add their own xAI key in **Settings → Models**. Grok 4.7 takes the efforts
+`low`…`xhigh` (reasoning can't be turned off); Grok 4.3 `low` or `medium`. Prompts of 200K tokens or more are
+priced at xAI's long-context rates.
 
 Other LangChain providers need their package installed (`pip install langchain-ollama`, …).
 
