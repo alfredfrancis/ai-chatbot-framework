@@ -110,7 +110,11 @@ function describe(call: ToolCall): { verb: string; detail: string; mono: boolean
       const m = p.match(/^skills\/([^/]+)\/SKILL\.md$/);
       return m ? { verb: "Used skill", detail: m[1], mono: false } : { verb: "Read", detail: p, mono: true };
     }
-    case "mcp_call": return { verb: "Used", detail: `${a.server} · ${a.tool}`, mono: false };
+    case "mcp_call": {
+      // A call that lost its app's name (left inside `arguments`) still reads as words.
+      const [server, tool] = [a.server, a.tool].map((v) => (typeof v === "string" ? v : ""));
+      return { verb: "Used", detail: server ? (tool ? `${server} · ${tool}` : server) : "a connected app", mono: false };
+    }
     case "agent": return { verb: "Sub-agent", detail: a.description ?? "", mono: false };
   }
   const m = call.tool?.match(/^mcp__(.+?)__(.+)$/);

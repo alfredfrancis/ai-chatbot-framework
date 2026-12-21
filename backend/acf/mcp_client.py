@@ -41,7 +41,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.message import SessionMessage
 
 from acf import netguard, oauth, workspace
-from acf.agent.tools import Tool, ToolContext, ToolResult
+from acf.agent.tools import Tool, ToolContext, ToolResult, app_tool_label
 from acf.sandbox import Sandbox, SandboxProcess
 
 CONNECT_TIMEOUT = 60
@@ -51,6 +51,15 @@ CALL_TOOL = "mcp_call"
 SYSTEM_SERVER = "system"
 _NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _UNSAFE_FILE_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+def _find(value: Any, key: str, path: str) -> str | None:
+    """The dotted path of the object holding `key` somewhere inside `value` (named `path`), if any."""
+    if not isinstance(value, dict):
+        return None
+    if key in value:
+        return path
+    return next((p for k, v in value.items() if (p := _find(v, key, f"{path}.{k}"))), None)
 
 
 class ConfigError(ValueError):
@@ -388,7 +397,7 @@ class McpHub:
             read_only=self._read_only,
             # Tools of one app may share state: a tool that writes waits for earlier calls to the same app.
             resource=lambda a: f"mcp:{a.get('server', '')}",
-            label=lambda a: f"{a.get('server', '')} · {a.get('tool', '')}",
+            label=app_tool_label,
         )
 
     def lookup(self, server: str, tool: str) -> Any:
@@ -414,7 +423,26 @@ class McpHub:
         arguments = args.get("arguments") or {}
         if not isinstance(arguments, dict):
             return ToolResult("arguments must be a JSON object", True)
-        return await self.call(str(args.get("server", "")), str(args.get("tool", "")), arguments)
+        # A model that leaves a JSON object open puts the fields after it one level down. Say where they went,
+        # so the next call fixes the shape instead of guessing at the app's name or the tool's arguments.
+        lost = [
+            f"`{key}` is inside `{where}`; it belongs next to `arguments`, at the top of the call."
+            for key in ("server", "tool")
+            if not args.get(key) and (where := _find(arguments, key, "arguments"))
+        ]
+        if lost:
+            return ToolResult("\n".join([*lost, 'Call again as {"server": …, "tool": …, "arguments": {…}}.']), True)
+        server, tool = str(args.get("server", "")), str(args.get("tool", ""))
+        definition = self.lookup(server, tool)
+        schema = (definition.input_schema if definition else None) or {}
+        lost = [
+            f"`{key}` is inside `{where}`; it belongs directly in `arguments`."
+            for key in schema.get("required", [])
+            if key not in arguments and (where := _find(arguments, key, "arguments"))
+        ]
+        if lost:
+            return ToolResult("\n".join([*lost, f"See {_definition_path(server, tool)} for the arguments."]), True)
+        return await self.call(server, tool, arguments)
 
     def status(self) -> list[dict]:
         out = []

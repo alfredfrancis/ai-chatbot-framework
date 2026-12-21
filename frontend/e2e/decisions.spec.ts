@@ -58,6 +58,14 @@ test("the agent asks a decision model, with the Kado key and an OpenRouter one",
   await say(page, decide({ state: "fail:429", questions: QUESTIONS }));
   await expect(lastAssistant(page)).toContainText("Kado is rate limited right now");
   await expect(lastAssistant(page)).not.toContainText("PROVIDER-SECRET");
+
+  // A call that lost its app's name: the step still reads as words, and the agent learns where the name went.
+  await say(page, `tool: mcp_call ${JSON.stringify({ arguments: { state: "x", questions: QUESTIONS, server: "system", tool: "decide" } })}`);
+  await expect(lastAssistant(page)).toContainText("belongs next to");
+  await openSteps(page);
+  await expect(page.getByTestId("tool-step").last()).toContainText("Used a connected app");
+  await expect(page.getByTestId("tool-step").last()).not.toContainText("undefined");
+  await shot(page, "12g-misplaced-app-name");
 });
 
 test("decision models read well on a phone, in light", async ({ page }) => {
