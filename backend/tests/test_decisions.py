@@ -114,6 +114,36 @@ async def test_decide_reuses_the_kado_key_address_and_safety_identifier(client, 
     assert row.input_tokens > 0 and row.output_tokens == 3 and row.chat_id is None
 
 
+@pytest.mark.parametrize(
+    ("call", "says"),
+    [
+        (  # an object in the state left open: everything after it lands one level down
+            {"arguments": {"state": {**STATE, "questions": QUESTIONS}, "server": "system", "tool": "decide"}},
+            ["`server` is inside `arguments`", "`tool` is inside `arguments`", "next to `arguments`"],
+        ),
+        (  # `arguments` itself left open
+            {"arguments": {"state": STATE, "questions": QUESTIONS, "server": "system", "tool": "decide"}},
+            ["`server` is inside `arguments`", "`tool` is inside `arguments`", "next to `arguments`"],
+        ),
+        (  # the app and tool are right, a required argument is not
+            {"server": "system", "tool": "decide", "arguments": {"state": {"case": {**STATE, "questions": QUESTIONS}}}},
+            ["`questions` is inside `arguments.state.case`", "directly in `arguments`"],
+        ),
+    ],
+)
+async def test_a_misplaced_field_is_named_with_where_it_belongs(client, user, fake_llm_url, call, says):
+    await _kado(client, fake_llm_url)
+    turn = await send(client, await _chat(client), f"tool: mcp_call {json.dumps(call)}")
+    assert turn.results[0]["status"] == "failed"
+    assert all(part in turn.results[0]["text"] for part in says), turn.results[0]["text"]
+
+
+async def test_a_call_without_an_app_still_lists_the_connected_ones(client, user):
+    turn = await send(client, await _chat(client), 'tool: mcp_call {"arguments": {"state": "x"}}')
+    assert turn.of("tool_call")[0]["title"] == "Used a connected app"
+    assert turn.results[0]["text"].startswith("No connected app named ''. Connected: system")
+
+
 async def test_the_servers_kado_key_answers_for_everyone(server_kado, client, user, fake_llm_url):
     await _requests(fake_llm_url, clear=True)
     turn = await send(
