@@ -569,7 +569,7 @@ make sandbox-image  # or set ACF_SANDBOX=local
 make dev            # API :8000 + web :5173
 make test           # backend tests (Docker tests run when a daemon is available)
 make e2e            # Playwright end-to-end tests (writes docs/screenshots/e2e)
-make e2e-docker     # the same with real Docker sandboxes (what CI runs)
+make e2e-docker     # the same with real Docker sandboxes (what CI runs after merge)
 make lint
 make check          # before you push: lint, design rules, generated files, build, backend tests
 make evals          # the real prompts and code path against the fake model; make evals-real for a real one

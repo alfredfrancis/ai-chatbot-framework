@@ -1,0 +1,87 @@
+name: E2E
+
+# The Playwright suite against the real backend, Docker sandboxes and two app processes. It takes about five minutes on
+# three runners, so it runs after merge to master, not on pull requests; run it on a branch from the Actions tab
+# (workflow_dispatch) when a change needs it before merge.
+on:
+  push:
+    branches: [master]
+  pull_request:
+    paths: [.github/workflows/e2e.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  OPENUI_TELEMETRY_DISABLED: "1" # @openuidev/lang-core reports installs to PostHog otherwise
+
+jobs:
+  # Three runners, about three minutes of tests each. tasks.spec.ts mostly waits on the clock (the next minute of a
+  # schedule, a lock's TTL), so it runs alone; Playwright's --shard splits the rest by test count.
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: tasks
+            args: e2e/tasks.spec.ts
+          - part: rest 1/2
+            args: --grep-invert "tasks\.spec\.ts" --shard 1/2
+          - part: rest 2/2
+            args: --grep-invert "tasks\.spec\.ts" --shard 2/2
+    name: e2e (${{ matrix.part }})
+    services:
+      postgres:
+        image: postgres:17.6-alpine
+        env:
+          POSTGRES_DB: acf
+          POSTGRES_USER: acf
+          POSTGRES_PASSWORD: acf
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U acf -d acf" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install
+        run: |
+          pip install -e "backend[dev]"
+          cd frontend && npm ci && npx playwright install --with-deps chromium
+      - name: Build web app
+        working-directory: frontend
+        run: npm run build
+      - name: Pull sandbox image
+        run: docker pull python:3.12-alpine
+      # Two app processes behind a round-robin proxy (as when scaled out), sharing run state through Redis.
+      - name: End-to-end tests (real Docker sandbox, two app processes)
+        working-directory: frontend
+        env:
+          CI: "true"
+          PYTHON: python
+          E2E_SANDBOX: docker
+          E2E_DB_URL: postgresql://acf:acf@127.0.0.1:5432/acf
+          E2E_REPLICAS: "2"
+          E2E_REDIS_URL: redis://127.0.0.1:6379/0
+        run: npm run e2e -- ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-${{ strategy.job-index }}
+          path: frontend/playwright-report
