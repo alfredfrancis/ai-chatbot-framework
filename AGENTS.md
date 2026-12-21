@@ -69,8 +69,8 @@ make setup        # venv + npm install
 make dev          # API :8000 + web :5173 (ACF_SANDBOX=local if no Docker)
 make test         # backend tests (Docker tests auto-skip without a daemon)
 make e2e          # build web app + Playwright (local sandbox)
-make e2e-docker   # same with real Docker sandboxes (CI)
-make e2e-replicas # same with two app processes behind a round-robin proxy (CI runs Docker + two)
+make e2e-docker   # same with real Docker sandboxes
+make e2e-replicas # same with two app processes behind a round-robin proxy (CI runs Docker + two, after merge)
 make lint         # ruff + tsc
 make check        # before you push: lint, design rules, guard self-test, generated files, build, test-fast
 make evals        # evals offline (fake model); make evals-real uses ACF_LLM_* and the LLM judge
@@ -110,7 +110,9 @@ scripts/agent/as-user.sh make test   # as root (cloud sessions): Docker tests ne
 
 ## Definition of done
 
-`make check` passes; `make test` (with Docker, as a non-root user) and `make e2e` pass, `make e2e-docker` for
+CI on a pull request runs only the backend tests and the web checks (`ci.yml`); the end-to-end suite (`e2e.yml`) and
+the images and Kubernetes jobs (`deploy.yml`, also on PRs that touch deploy paths) run after merge to master. So run
+the e2e suite yourself before you push: `make check` passes; `make test` (with Docker, as a non-root user) and `make e2e` pass, `make e2e-docker` for
 sandbox/MCP changes; evals for AI changes. The PR follows `.github/pull_request_template.md`: tick only commands
 you ran, and attach the evidence (screenshots for UI, eval tables for AI). Self-review against `docs/review.md`.
 
