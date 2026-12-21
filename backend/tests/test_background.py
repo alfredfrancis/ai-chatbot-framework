@@ -30,8 +30,14 @@ def _run_and_tools(user_id: int):
         db.flush()
         chat_id = chat.id
 
+    # What the tools did, in order: ("start", x) and ("end", x). The tests read overlap and order from this
+    # log, not from the clock: saving a result can stall the event loop on a busy machine.
+    log: list[tuple[str, str]] = []
+
     async def slow(args, ctx):
+        log.append(("start", args["x"]))
         await asyncio.sleep(0.3)
+        log.append(("end", args["x"]))
         return ToolResult(args["x"])
 
     path = lambda a: a.get("path")  # noqa: E731
@@ -39,30 +45,29 @@ def _run_and_tools(user_id: int):
         "ro": Tool("ro", "", {}, slow, read_only=lambda a: True, resource=path),
         "rw": Tool("rw", "", {}, slow, resource=path),
     }
-    return Run(u, chat_id), tools
+    return Run(u, chat_id), tools, log
 
 
 async def test_independent_calls_run_at_the_same_time(user):
-    run, tools = _run_and_tools(user["id"])
+    run, tools, log = _run_and_tools(user["id"])
     calls = [
         {"id": f"c{i}", "name": n, "args": {"x": str(i), "path": f"f{i}"}} for i, n in enumerate(["ro", "rw", "rw"])
     ]
-    t0 = time.monotonic()
     out = await run._execute(calls, tools, None)
-    assert time.monotonic() - t0 < 0.6  # writers to different files don't wait for each other
+    # writers to different files don't wait for each other: every call starts before any one ends
+    assert [e for e, _ in log] == ["start"] * 3 + ["end"] * 3
     assert [m.content for m in out] == ["0", "1", "2"]  # results keep the order of the calls
 
 
 async def test_calls_on_the_same_file_keep_their_order(user):
-    run, tools = _run_and_tools(user["id"])
+    run, tools, log = _run_and_tools(user["id"])
     calls = [{"id": f"c{i}", "name": n, "args": {"x": str(i), "path": "same.md"}} for i, n in enumerate(["rw", "ro"])]
-    t0 = time.monotonic()
     await run._execute(calls, tools, None)
-    assert time.monotonic() - t0 >= 0.6  # the read waits for the write to the same file
+    assert log == [("start", "0"), ("end", "0"), ("start", "1"), ("end", "1")]  # the read waits for the write
+    log.clear()
     reads = [{"id": f"r{i}", "name": "ro", "args": {"x": str(i), "path": "same.md"}} for i in range(3)]
-    t0 = time.monotonic()
     await run._execute(reads, tools, None)
-    assert time.monotonic() - t0 < 0.6  # reads of one file don't conflict
+    assert [e for e, _ in log] == ["start"] * 3 + ["end"] * 3  # reads of one file don't conflict
 
 
 async def test_parallel_commands_in_one_chat(client, user):
