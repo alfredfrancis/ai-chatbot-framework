@@ -129,6 +129,14 @@ def tool_kind(name: str) -> str:
     return {"read": "read", "write": "edit", "edit": "edit", "bash": "execute"}.get(name, "other")
 
 
+def app_tool_label(args: dict[str, Any]) -> str:
+    """Which app and tool an mcp_call names ("gmail · search"), in words when the call lost them."""
+    server, tool = (str(args.get(k) or "") for k in ("server", "tool"))
+    if not server:
+        return "a connected app"
+    return f"{server} · {tool}" if tool else server
+
+
 def tool_title(name: str, args: dict[str, Any]) -> str:
     """One line saying what a tool call does, as chat clients show it."""
     path = str(args.get("path", ""))
@@ -142,7 +150,7 @@ def tool_title(name: str, args: dict[str, Any]) -> str:
     if name in ("write", "edit"):
         return f"{'Wrote' if name == 'write' else 'Edited'} {path}"
     if name == "mcp_call":
-        return f"Used {args.get('server', '')} · {args.get('tool', '')}"
+        return f"Used {app_tool_label(args)}"
     if name == "agent":
         return f"Sub-agent: {str(args.get('description') or 'task')[:200]}"
     if name.startswith("mcp__") and "__" in name[5:]:
