@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 async def test_health_reports_the_installed_version(client):
     r = await client.get("/api/health")
-    assert r.json() == {"ok": True, "version": acf.__version__}
+    body = r.json()
+    assert body == {"ok": True, "version": acf.__version__, "build": body["build"]}  # build: see test_pwa.py
 
 
 def test_the_version_is_shown_as_in_the_release_tag():
