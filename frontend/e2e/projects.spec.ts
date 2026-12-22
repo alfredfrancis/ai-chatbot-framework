@@ -70,6 +70,8 @@ test("create a project with instructions and a folder, and chat in it", async ({
 
   // a chat outside the project knows nothing of it
   await nav(page).getByRole("link", { name: "New chat" }).click();
+  // Type only once Home is up: until then the box on screen is the project's, and Home's replaces it empty.
+  await expect(page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Maya\.$/ })).toBeVisible();
   await say(page, "show system");
   await expect(lastAssistant(page)).toContainText("You are the assistant");
   await expect(lastAssistant(page)).not.toContainText("pirate");
