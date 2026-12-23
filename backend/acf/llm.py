@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import hashlib
 import hmac
+import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any
@@ -292,16 +293,30 @@ def text_of(ai: AIMessage) -> str:
 
 
 def calls_of(ai: AIMessage) -> list[dict[str, Any]]:
-    """The tool calls of a model answer; one with arguments that didn't parse carries an `error`."""
+    """The tool calls of a model answer; one with arguments that didn't parse carries an `error` saying where
+    the JSON broke and what the model sent, so it can send the call again."""
     return list(ai.tool_calls) + [
         {
             "id": c.get("id") or f"invalid_{i}",
             "name": c.get("name") or "unknown",
             "args": {},
-            "error": c.get("error") or "Invalid arguments",
+            "error": _json_error(c.get("args")) or c.get("error") or "the arguments are not valid JSON",
         }
         for i, c in enumerate(ai.invalid_tool_calls)
     ]
+
+
+def _json_error(raw: str | None) -> str:
+    """Why `raw` is not a JSON object, and what it was (cut to fit), for the model."""
+    if not raw:
+        return ""
+    try:
+        json.loads(raw)
+        why = "they are not a JSON object"
+    except json.JSONDecodeError as e:
+        why = f"{e.msg} at line {e.lineno} column {e.colno}"
+    sent = raw if len(raw) <= 1_000 else f"{raw[:1_000]}… ({len(raw)} characters)"
+    return f"{why}. You sent: {sent}"
 
 
 def estimate_tokens(obj: Any) -> int:

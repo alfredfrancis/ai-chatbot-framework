@@ -15,7 +15,8 @@ Rules (applied to the latest user text):
   learn slowly: <s> <path> | <content> -> as "learn:", but when it is the latest user message the review's next
                                  step (after the write) waits <s> seconds: a review still running
   summarise the conversation… -> compaction summary
-  tool: <name> <json args>    -> calls any tool by name (one per line = several calls at once)
+  tool: <name> <json args>    -> calls any tool by name (one per line = several calls at once); arguments that
+                                 are not valid JSON are sent as they are (a model that wrote broken JSON)
   slow: <seconds> <text>      -> waits, then "Echo: <text>" (a model that is still thinking)
   cached: <read> <write> <text> -> "Echo: <text>", reporting <read> tokens read from the prompt cache and <write>
                                  written to it (OpenAI too, which then reports usage)
@@ -123,7 +124,10 @@ def decide(
         calls = []
         for line in text.splitlines():
             name, _, args = line.strip()[5:].strip().partition(" ")
-            calls.append((name, json.loads(args or "{}")))
+            try:
+                calls.append((name, json.loads(args or "{}")))
+            except json.JSONDecodeError:
+                calls.append((name, args))  # sent verbatim: the model's broken JSON
         return {"calls": calls, "text": ""}
     if low.startswith("reply:"):
         return {"text": text[6:].strip()}
@@ -251,7 +255,10 @@ async def messages(request: Request):
     if d.get("text"):
         content.append({"type": "text", "text": d["text"]})
     for name, args in d.get("calls", []):
-        content.append({"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex[:12], "name": name, "input": args})
+        block = {"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex[:12], "name": name, "input": args}
+        if isinstance(args, str):  # broken JSON: only a stream can carry it (as partial_json)
+            block.update(input={}, raw_input=args)
+        content.append(block)
     message = {
         "id": "msg_" + uuid.uuid4().hex[:12],
         "type": "message",
@@ -266,6 +273,8 @@ async def messages(request: Request):
         read, write = d["cache"]
         message["usage"].update(cache_read_input_tokens=read, cache_creation_input_tokens=write)
     if not body.get("stream"):
+        for b in content:
+            b.pop("raw_input", None)
         return message
     return _sse(_anthropic_stream(message, d.get("word_delay", 0)))
 
@@ -282,6 +291,7 @@ async def _anthropic_stream(message: dict, word_delay: float) -> AsyncIterator[s
             "thinking": {"type": "thinking", "thinking": "", "signature": ""},
             "text": {"type": "text", "text": ""},
         }
+        raw = block.pop("raw_input", None)
         first = empty.get(kind) or {**block, "input": {}}
         yield ev({"type": "content_block_start", "index": i, "content_block": first})
         if kind == "thinking":
@@ -305,7 +315,7 @@ async def _anthropic_stream(message: dict, word_delay: float) -> AsyncIterator[s
                 await asyncio.sleep(word_delay)
                 yield ev({"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": piece}})
         else:
-            partial = json.dumps(block["input"])
+            partial = raw if raw is not None else json.dumps(block["input"])
             yield ev(
                 {
                     "type": "content_block_delta",
@@ -345,7 +355,7 @@ async def chat_completions(request: Request):
             {
                 "id": "call_" + uuid.uuid4().hex[:12],
                 "type": "function",
-                "function": {"name": name, "arguments": json.dumps(args)},
+                "function": {"name": name, "arguments": args if isinstance(args, str) else json.dumps(args)},
             }
             for name, args in d["calls"]
         ]

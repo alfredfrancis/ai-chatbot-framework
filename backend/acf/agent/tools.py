@@ -84,7 +84,11 @@ async def call_tool(call: dict[str, Any], tools: dict[str, Tool], ctx: ToolConte
     tool = tools.get(call["name"])
     with telemetry.tool(call["name"] if tool else "unknown") as record:  # model-made names stay out of metrics
         if "error" in call:
-            result = ToolResult(f"Could not parse the arguments: {call['error']}. Send valid JSON.", True)
+            result = ToolResult(
+                f"This call to {call['name']} did not run: its arguments are not valid JSON ({call['error']}). "
+                "Send the call again with valid JSON.",
+                True,
+            )
         elif tool is None:
             result = ToolResult(f"Unknown tool {call['name']}. Available: {', '.join(tools)}", True)
         else:

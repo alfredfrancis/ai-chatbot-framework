@@ -66,6 +66,17 @@ test("the agent asks a decision model, with the Kado key and an OpenRouter one",
   await expect(page.getByTestId("tool-step").last()).toContainText("Used a connected app");
   await expect(page.getByTestId("tool-step").last()).not.toContainText("undefined");
   await shot(page, "12g-misplaced-app-name");
+
+  // A call whose JSON is broken: the step still reads as words, and says what was wrong and what was sent.
+  await say(page, `tool: mcp_call {"server": "system", "tool": "decide", "arguments": {"state": "say "hi""}}`);
+  await expect(lastAssistant(page)).toContainText("not valid JSON");
+  await openSteps(page);
+  const broken = page.getByTestId("tool-step").last();
+  await expect(broken).toContainText("Used a connected app");
+  await expect(broken).not.toContainText("undefined");
+  if ((await broken.getAttribute("aria-expanded")) !== "true") await broken.click();
+  await expect(page.locator(".step-output").last()).toContainText("You sent:");
+  await shot(page, "12h-broken-call-json");
 });
 
 test("decision models read well on a phone, in light", async ({ page }) => {

@@ -1,6 +1,8 @@
 import asyncio
+import json
 
 import httpx
+import pytest
 
 from acf import config, workspace
 from tests.acp_client import acp_connect, joined
@@ -293,6 +295,35 @@ async def test_long_unknown_tool_name_is_stored(client, user):
     chat_id = await new_chat(client)
     tool = (await send(client, chat_id, "tool: " + "t" * 300 + " {}")).results[0]
     assert tool["status"] == "failed" and "Unknown tool" in tool["text"]
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "openai"])
+async def test_a_call_with_broken_json_says_what_was_sent(client, user, fake_llm_url, provider):
+    """A model that writes broken JSON for one of several calls: the others run, the broken one fails with
+    what went wrong and what was sent (so the model can send it again), the chat names it in words, and the
+    next request to the model is still accepted."""
+    if provider == "openai":
+        await use_model(client, "openai:local-model", base_url=f"{fake_llm_url}/v1", api_key="k")
+    chat_id = await new_chat(client)
+    broken = '{"server": "parallel-web-search", "tool": "web_search", "arguments": {"objective": "ASML "price""}}'
+    turn = await send(client, chat_id, f"tool: bash {json.dumps({'command': 'echo fine'})}\ntool: mcp_call {broken}")
+    calls = {c["toolCallId"]: c for c in turn.of("tool_call")}
+    by_tool = {calls[r["id"]]["_meta"]["acf"]["tool"]: r for r in turn.results}
+    ok, bad = by_tool["bash"], by_tool["mcp_call"]
+    assert ok["status"] == "completed" and "fine" in ok["text"]
+    assert bad["status"] == "failed"
+    assert "mcp_call" in bad["text"] and "not valid JSON" in bad["text"]
+    assert "line 1 column" in bad["text"]  # where it broke
+    assert '"objective": "ASML "price""' in bad["text"]  # what was sent
+    assert "undefined" not in bad["text"] and "Invalid arguments" not in bad["text"]
+    assert calls[bad["id"]]["title"] == "Used a connected app"
+    # The turn went on after the error: the model got the error back and answered.
+    assert turn.final.startswith("Result:")
+    # Reloading the chat shows the same step.
+    async with acp_connect(client) as acp:
+        await acp.request("session/load", {"sessionId": str(chat_id), "cwd": "/", "mcpServers": []})
+        titles = [n["params"]["update"].get("title") for n in acp.notifications if "update" in n["params"]]
+    assert "Used a connected app" in titles
 
 
 async def test_a_new_chat_is_named_after_its_first_reply(client, user, monkeypatch):

@@ -103,10 +103,24 @@ def _set_cookie(resp: Response, token: str) -> None:
     )
 
 
+_ENTRY_SCRIPT = re.compile(r'<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"')
+
+
+def web_build() -> str:
+    """The web app build this server serves: the entry script of its index.html (a content-hashed name), or ""
+    without a built web app. An open tab compares it with the script it loaded, to offer a reload."""
+    try:
+        html = (config.settings.frontend_dist / "index.html").read_text(errors="replace")
+    except OSError:
+        return ""
+    m = _ENTRY_SCRIPT.search(html)
+    return m.group(1) if m else ""
+
+
 @router.get("/health")
 def health() -> dict:
-    """Liveness: the process answers. Never touches the database or the bus."""
-    return {"ok": True, "version": __version__}
+    """Liveness: the process answers, with its version and web build. Never touches the database or the bus."""
+    return {"ok": True, "version": __version__, "build": web_build()}
 
 
 READY_TIMEOUT = 2.0

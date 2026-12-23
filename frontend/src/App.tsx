@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { acp } from "./acp";
+import { useNewVersion } from "./newVersion";
 import { api, ApiError, atLeast, type AppNotification, type AppSummary, type Budget, type ChatSummary, type Project, type User } from "./api";
 import { Dialog } from "./components/Dialog";
 import {
@@ -243,6 +244,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [cmdOpen, navOpen, notifOpen, navigate, go]);
 
+  const newVersion = useNewVersion();
   // Signing back in starts at home, wherever the person signed out from.
   const signOut = async () => { await api.post("/auth/logout").catch(() => {}); acp.close(); navigate("/", { replace: true }); onSignOut(); };
 
@@ -316,7 +318,15 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
             </button>
           </div>
         </nav>
-        <div className="main"><Outlet /></div>
+        <div className="main">
+          {newVersion && (
+            <div className="update-bar" role="status">
+              <span>A new version is ready.</span>
+              <button type="button" className="btn" onClick={() => window.location.reload()}>Reload</button>
+            </div>
+          )}
+          <Outlet />
+        </div>
         {cmdOpen && <CommandMenu commands={commands} onClose={() => setCmdOpen(false)} />}
         {notifOpen && (
           <Dialog title="Notifications" onClose={() => setNotifOpen(false)} actions={<>

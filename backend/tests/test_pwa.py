@@ -47,3 +47,17 @@ async def test_hashed_assets_are_cached_for_good(web):
 async def test_api_misses_stay_json_404s(web):
     r = await web.get("/api/nope")
     assert r.status_code == 404 and r.json() == {"detail": "Not found"}
+
+
+async def test_health_reports_the_build_it_serves(web, tmp_path):
+    # An open tab compares this with the script it loaded, to offer a reload after a deploy.
+    index = config.settings.frontend_dist / "index.html"
+    index.write_text('<script type="module" crossorigin src="/assets/index-abc123.js"></script>')
+    assert (await web.get("/api/health")).json()["build"] == "/assets/index-abc123.js"
+    index.write_text('<script type="module" crossorigin src="/assets/index-def456.js"></script>')
+    assert (await web.get("/api/health")).json()["build"] == "/assets/index-def456.js"
+
+
+async def test_health_reports_no_build_without_a_web_app(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(config.settings, "frontend_dist", tmp_path / "none")
+    assert (await client.get("/api/health")).json()["build"] == ""
