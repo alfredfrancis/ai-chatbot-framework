@@ -74,6 +74,16 @@ BUILTIN: list[Preset] = [
         token_prefix="Bearer ",
         token_label="Parallel API key",
     ),
+    # Sign in with OAuth, or paste a Floo API key instead; the key is sent as a Bearer token.
+    Preset(
+        "floo",
+        "Floo",
+        "Build and run production web apps: hosting, Postgres, auth, scheduled jobs and storage",
+        "https://api.getfloo.com/mcp",
+        token_header="Authorization",
+        token_prefix="Bearer ",
+        token_label="Floo API key",
+    ),
 ]
 
 

@@ -434,6 +434,26 @@ async def test_parallel_preset_takes_an_optional_key(client, user):
     assert (await client.post("/api/mcp/presets/parallel", json={"token": "x" * 5000})).status_code == 422
 
 
+async def test_floo_preset_takes_an_optional_key(client, user):
+    by_id = {p["id"]: p for p in (await client.get("/api/mcp/presets")).json()["presets"]}
+    floo = by_id["floo"]
+    assert floo["name"] == "Floo"
+    assert floo["url"] == "https://api.getfloo.com/mcp"
+    assert floo["token_header"] == "Authorization" and floo["token_label"] == "Floo API key"
+    assert "token_prefix" not in floo  # how the key is sent stays on the server
+
+    # without a key: just the URL (OAuth sign-in happens on the Connections page)
+    r = await client.post("/api/mcp/presets/floo", json={})
+    assert r.status_code == 200, r.text
+    assert json.loads(r.json()["config"])["mcpServers"]["floo"] == {"url": "https://api.getfloo.com/mcp"}
+
+    # with a key: sent as a bearer token
+    r = await client.post("/api/mcp/presets/floo", json={"token": "  k-1  "})
+    assert parse_config(r.json()["config"])["floo"].headers == {"Authorization": "Bearer k-1"}
+    by_id = {p["id"]: p for p in (await client.get("/api/mcp/presets")).json()["presets"]}
+    assert by_id["floo"]["added"]
+
+
 async def test_preset_with_key_from_file_connects_without_sign_in(client, user, oauth_mcp_url, tmp_path, monkeypatch):
     from acf import config
     from tests.fakes.oauth_mcp import API_KEY
